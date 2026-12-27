@@ -169,3 +169,41 @@ extension Float64: Float32CompatibleElement & Float64CompatibleElement {
         vDSP_vdpsp(x, incx, y, incy, .init(length))
     }
 }
+extension Complex64 {
+    @inlinable@inline(__always)@_transparent
+    public static func Copy(x: UnsafePointer<Complex128>, inc incx: Int, y: UnsafeMutablePointer<Self>, inc incy: Int, length: Int) {
+        guard length > 0 else { return }
+        let src = UnsafePointer<Float64>(OpaquePointer(x))
+        let dst = UnsafeMutablePointer<Float32>(OpaquePointer(y))
+        switch (incx, incy) {
+        case (1, 1):
+            vDSP_vdpsp(src, 1, dst, 1, .init(2 * length))
+        default:
+            vDSP_vdpsp(src, 2 * incx, dst, 2 * incy, .init(length))
+            vDSP_vdpsp(src.advanced(by: 1), 2 * incx, dst.advanced(by: 1), 2 * incy, .init(length))
+        }
+    }
+    @inlinable@inline(__always)@_transparent
+    public static func Copy(x: UnsafePointer<Self>, inc incx: Int, y: UnsafeMutablePointer<Complex128>, inc incy: Int, length: Int) {
+        guard length > 0 else { return }
+        let src = UnsafePointer<Float32>(OpaquePointer(x))
+        let dst = UnsafeMutablePointer<Float64>(OpaquePointer(y))
+        switch (incx, incy) {
+        case (1, 1):
+            vDSP_vspdp(src, 1, dst, 1, .init(2 * length))
+        default:
+            vDSP_vspdp(src, 2 * incx, dst, 2 * incy, .init(length))
+            vDSP_vspdp(src.advanced(by: 1), 2 * incx, dst.advanced(by: 1), 2 * incy, .init(length))
+        }
+    }
+}
+extension Complex128 {
+    @inlinable@inline(__always)@_transparent
+    public static func Copy(x: UnsafePointer<Complex64>, inc incx: Int, y: UnsafeMutablePointer<Self>, inc incy: Int, length: Int) {
+        Complex64.Copy(x: x, inc: incx, y: y, inc: incy, length: length)
+    }
+    @inlinable@inline(__always)@_transparent
+    public static func Copy(x: UnsafePointer<Self>, inc incx: Int, y: UnsafeMutablePointer<Complex64>, inc incy: Int, length: Int) {
+        Complex64.Copy(x: x, inc: incx, y: y, inc: incy, length: length)
+    }
+}

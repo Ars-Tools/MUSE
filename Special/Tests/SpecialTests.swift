@@ -580,4 +580,94 @@ struct SpecialTests {
         #expect((SphericalBessel.h1(degree: 5, z: zc) - batchC.h1[5]).magnitude < 1e-15)
         #expect((SphericalBessel.h2(degree: 5, z: zc) - batchC.h2[5]).magnitude < 1e-15)
     }
+
+    @Test("Surface gradients realBasisAndGradient, direction(from:), fromQuaternion, and fromEulerZYZ")
+    func surfaceGradientsAndRotationBuilders() {
+        // 1. Verify direction(from:)
+        let raw = SIMD3<Float64>(3.0, -4.0, 12.0) // length = 13
+        let unit = SphericalHarmonics.direction(from: raw)
+        #expect(simd_length(unit - raw / 13.0) < 1e-15)
+        #expect(SphericalHarmonics.direction(from: .zero) == SIMD3<Float64>(0.0, 0.0, 1.0))
+
+        // 2. Verify realBasisAndGradient tangentiality, gradient addition theorem, and pole regularity
+        let L = 8
+        let testDirs: [SIMD3<Float64>] = [
+            SphericalHarmonics.direction(from: SIMD3<Float64>(0.37, -0.61, 0.70)),
+            SphericalHarmonics.direction(from: SIMD3<Float64>(-0.82, 0.25, -0.51)),
+            SIMD3<Float64>(0.0, 0.0, 1.0),
+            SIMD3<Float64>(0.0, 0.0, -1.0)
+        ]
+
+        for u in testDirs {
+            let expectedVals = SphericalHarmonics.evaluateReal(
+                maxDegree: L,
+                direction: u,
+                normalization: .orthonormal,
+                condonShortley: false
+            )
+            let (vals, grads) = SphericalHarmonics.realBasisAndGradient(
+                maxDegree: L,
+                direction: u,
+                normalization: .orthonormal,
+                condonShortley: false
+            )
+            for idx in 0..<vals.count {
+                #expect(abs(vals[idx] - expectedVals[idx]) < 1e-13)
+                // Tangentiality: u . grad_{S^2} Y = 0
+                #expect(abs(simd_dot(u, grads[idx])) < 1e-13)
+            }
+
+            // Gradient addition theorem: \sum_{m=-l}^l ||\nabla_{S^2} Y_{l,m}(u)||^2 = l(l + 1)(2l + 1) / (4 pi)
+            for l in 0...L {
+                var gradNormSum = 0.0
+                for m in -l...l {
+                    let g = grads[SphericalHarmonics.acnIndex(degree: l, order: m)]
+                    gradNormSum += simd_length_squared(g)
+                }
+                let expected = Float64(l * (l + 1)) * Float64(2 * l + 1) / (4.0 * .pi)
+                #expect(abs(gradNormSum - expected) < 1e-12 * max(1.0, expected))
+            }
+        }
+
+        // Directional central finite-difference check at non-polar direction
+        let u0 = testDirs[0]
+        let tangent = SphericalHarmonics.direction(from: simd_cross(u0, SIMD3<Float64>(0.2, 0.9, -0.3)))
+        let h = 1e-6
+        let uPlus = SphericalHarmonics.direction(from: u0 + h * tangent)
+        let uMinus = SphericalHarmonics.direction(from: u0 - h * tangent)
+        let yPlus = SphericalHarmonics.evaluateReal(maxDegree: 5, direction: uPlus, normalization: .sn3d)
+        let yMinus = SphericalHarmonics.evaluateReal(maxDegree: 5, direction: uMinus, normalization: .sn3d)
+        let (_, grads0) = SphericalHarmonics.realBasisAndGradient(maxDegree: 5, direction: u0, normalization: .sn3d)
+        for idx in 0..<yPlus.count {
+            let fd = (yPlus[idx] - yMinus[idx]) / (2.0 * h)
+            let exact = simd_dot(grads0[idx], tangent)
+            #expect(abs(fd - exact) < 1e-8)
+        }
+
+        // 3. Verify SHRotation.fromQuaternion & fromEulerZYZ
+        let q = simd_quatd(angle: 1.27, axis: SphericalHarmonics.direction(from: SIMD3<Float64>(-0.5, 0.8, 0.33)))
+        let rQuat = SHRotation.fromQuaternion(q)
+        let rRef = simd_matrix3x3(q.normalized)
+        for col in 0..<3 {
+            #expect(simd_length(rQuat[col] - rRef[col]) < 1e-14)
+        }
+
+        let alpha = 0.73, beta = 1.19, gamma = -0.64
+        let rEuler = SHRotation.fromEulerZYZ(alpha: alpha, beta: beta, gamma: gamma)
+        let qEuler = simd_quatd(angle: alpha, axis: SIMD3<Float64>(0, 0, 1))
+            * simd_quatd(angle: beta, axis: SIMD3<Float64>(0, 1, 0))
+            * simd_quatd(angle: gamma, axis: SIMD3<Float64>(0, 0, 1))
+        let rEulerRef = simd_matrix3x3(qEuler)
+        for col in 0..<3 {
+            #expect(simd_length(rEuler[col] - rEulerRef[col]) < 1e-14)
+        }
+
+        let shEuler = SHRotation(maxDegree: 5, alpha: alpha, beta: beta, gamma: gamma, normalization: .n3d)
+        let yIn = SphericalHarmonics.evaluateReal(maxDegree: 5, direction: u0, normalization: .n3d)
+        let yOut = shEuler.apply(yIn)
+        let yExpected = SphericalHarmonics.evaluateReal(maxDegree: 5, direction: rEuler * u0, normalization: .n3d)
+        for idx in 0..<yIn.count {
+            #expect(abs(yOut[idx] - yExpected[idx]) < 1e-12)
+        }
+    }
 }

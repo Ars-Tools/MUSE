@@ -3,10 +3,12 @@
 //  MUSE
 //
 //  Spherical Bessel (j_l), Neumann (y_l), and Hankel (h_l^(1), h_l^(2)) functions
-//  and their first derivatives for real and complex arguments.
+//  and their first derivatives for real and complex arguments, accelerated with FMA & AMX Complex.
 //
 
 import Darwin
+import simd
+import Complex
 import Numerics
 
 /// Complete evaluation of spherical Bessel, Neumann, and Hankel functions and first derivatives
@@ -78,18 +80,6 @@ public struct SphericalBesselComplexResult: Sendable {
 /// Spherical Bessel ($j_\ell$), Neumann ($y_\ell$), and Hankel ($h_\ell^{(1)}, h_\ell^{(2)}$) functions
 /// and their first derivatives ($j_\ell', y_\ell', h_\ell^{(1)\prime}, h_\ell^{(2)\prime}$)
 /// for real (`Float64`) and complex (`Complex128`) wavenumbers.
-///
-/// ### Numerical Stability
-/// - **Small-$|z|$ limit ($|z| \le 1$)**: Convergent ascending power series for $j_\ell(z)$ with
-///   exact $z \to 0$ limits ($j_0(0) = 1$, $j_{\ell > 0}(0) = 0$, $j_0'(0) = 0$, $j_1'(0) = 1/3$, $j_{\ell \ge 2}'(0) = 0$).
-/// - **General $|z| > 1$**: Hybrid upward recurrence up to the real turning index $\lfloor |\mathrm{Re}(z)| \rfloor$
-///   followed by overflow-free Miller continued-fraction downward ratio recurrence $r_m(z) = j_m(z) / j_{m-1}(z)$
-///   for all evanescent degrees $m > \lfloor |\mathrm{Re}(z)| \rfloor$.
-/// - **Complex Laplace-damped arguments**: For $|\mathrm{Im}(z)| > 1$, evaluates the exponentially
-///   sub-dominant Hankel branch ($h_\ell^{(1)}$ in $\mathrm{Im}(z) > 0$, $h_\ell^{(2)}$ in $\mathrm{Im}(z) < 0$)
-///   directly from $e^{\pm i z}$ via forward-stable upward recurrence so no exponential cancellation occurs.
-/// - **Cancellation-free derivatives**: Uses $f_0'(z) = -f_1(z)$ and
-///   $f_\ell'(z) = \frac{\ell f_{\ell-1}(z) - (\ell + 1) f_{\ell+1}(z)}{2\ell + 1}$ for $\ell \ge 1$.
 public enum SphericalBessel: Sendable {
 
     // MARK: - Real Argument Pointer & Batch APIs
@@ -111,20 +101,26 @@ public enum SphericalBessel: Sendable {
         h2Prime h2PrimeOut: UnsafeMutablePointer<Complex128>? = nil
     ) {
         precondition(L >= 0, "maxDegree must be non-negative")
-        let extCount = L + 2 // Degrees 0 ... L + 1 for exact derivative recurrence
+        let extCount = L + 2
 
         if z == 0.0 {
             for l in 0...L {
-                let jl: Float64 = (l == 0) ? 1.0 : 0.0
-                let jpl: Float64 = (l == 1) ? (1.0 / 3.0) : 0.0
+                let jl: Float64 = switch l {
+                case 0: 1.0
+                default: 0.0
+                }
+                let jpl: Float64 = switch l {
+                case 1: 1.0 / 3.0
+                default: 0.0
+                }
                 jOut?[l] = jl
                 jPrimeOut?[l] = jpl
                 yOut?[l] = -.infinity
                 yPrimeOut?[l] = .infinity
-                h1Out?[l] = Complex128(real: jl, imag: -.infinity)
-                h2Out?[l] = Complex128(real: jl, imag: .infinity)
-                h1PrimeOut?[l] = Complex128(real: jpl, imag: .infinity)
-                h2PrimeOut?[l] = Complex128(real: jpl, imag: -.infinity)
+                h1Out?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jl, -.infinity)))
+                h2Out?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jl, .infinity)))
+                h1PrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jpl, .infinity)))
+                h2PrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jpl, -.infinity)))
             }
             return
         }
@@ -139,13 +135,7 @@ public enum SphericalBessel: Sendable {
                 jOut?[l] = jBuf[l]
             }
             if let jPrimeOut {
-                jPrimeOut[0] = -jBuf[1]
-                if L >= 1 {
-                    for l in 1...L {
-                        let fl = Float64(l)
-                        jPrimeOut[l] = (fl * jBuf[l - 1] - (fl + 1.0) * jBuf[l + 1]) / (2.0 * fl + 1.0)
-                    }
-                }
+                fillRealDerivative(maxDegree: L, seq: jBuf, into: jPrimeOut)
             }
 
             guard needY else { return }
@@ -156,26 +146,27 @@ public enum SphericalBessel: Sendable {
                 let jl = jBuf[l]
                 let yl = yBuf[l]
                 yOut?[l] = yl
-                h1Out?[l] = Complex128(real: jl, imag: yl)
-                h2Out?[l] = Complex128(real: jl, imag: -yl)
+                h1Out?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jl, yl)))
+                h2Out?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jl, -yl)))
             }
 
             if yPrimeOut != nil || h1PrimeOut != nil || h2PrimeOut != nil {
                 for l in 0...L {
-                    let jpl: Float64
-                    let ypl: Float64
-                    if l == 0 {
-                        jpl = -jBuf[1]
-                        ypl = -yBuf[1]
-                    } else {
-                        let fl = Float64(l)
-                        let inv = 1.0 / (2.0 * fl + 1.0)
-                        jpl = (fl * jBuf[l - 1] - (fl + 1.0) * jBuf[l + 1]) * inv
-                        ypl = (fl * yBuf[l - 1] - (fl + 1.0) * yBuf[l + 1]) * inv
+                    let (jpl, ypl): (Float64, Float64) = switch l {
+                    case 0:
+                        (-jBuf[1], -yBuf[1])
+                    default:
+                        {
+                            let fl = Float64(l)
+                            let inv = 1.0 / Darwin.fma(2.0, fl, 1.0)
+                            let jp = Darwin.fma(fl, jBuf[l - 1], -(fl + 1.0) * jBuf[l + 1]) * inv
+                            let yp = Darwin.fma(fl, yBuf[l - 1], -(fl + 1.0) * yBuf[l + 1]) * inv
+                            return (jp, yp)
+                        }()
                     }
                     yPrimeOut?[l] = ypl
-                    h1PrimeOut?[l] = Complex128(real: jpl, imag: ypl)
-                    h2PrimeOut?[l] = Complex128(real: jpl, imag: -ypl)
+                    h1PrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jpl, ypl)))
+                    h2PrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jpl, -ypl)))
                 }
             }
         }
@@ -204,34 +195,18 @@ public enum SphericalBessel: Sendable {
         var h1pArr = [Complex128](repeating: .zero, count: count)
         var h2pArr = [Complex128](repeating: .zero, count: count)
 
-        jArr.withUnsafeMutableBufferPointer { jB in
-            yArr.withUnsafeMutableBufferPointer { yB in
-                h1Arr.withUnsafeMutableBufferPointer { h1B in
-                    h2Arr.withUnsafeMutableBufferPointer { h2B in
-                        jpArr.withUnsafeMutableBufferPointer { jpB in
-                            ypArr.withUnsafeMutableBufferPointer { ypB in
-                                h1pArr.withUnsafeMutableBufferPointer { h1pB in
-                                    h2pArr.withUnsafeMutableBufferPointer { h2pB in
-                                        evaluate(
-                                            maxDegree: L,
-                                            z: z,
-                                            j: jB.baseAddress,
-                                            y: yB.baseAddress,
-                                            h1: h1B.baseAddress,
-                                            h2: h2B.baseAddress,
-                                            jPrime: jpB.baseAddress,
-                                            yPrime: ypB.baseAddress,
-                                            h1Prime: h1pB.baseAddress,
-                                            h2Prime: h2pB.baseAddress
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        evaluateAllReal(
+            maxDegree: L,
+            z: z,
+            j: &jArr,
+            y: &yArr,
+            h1: &h1Arr,
+            h2: &h2Arr,
+            jPrime: &jpArr,
+            yPrime: &ypArr,
+            h1Prime: &h1pArr,
+            h2Prime: &h2pArr
+        )
 
         return SphericalBesselRealResult(
             j: jArr,
@@ -242,6 +217,33 @@ public enum SphericalBessel: Sendable {
             yPrime: ypArr,
             h1Prime: h1pArr,
             h2Prime: h2pArr
+        )
+    }
+
+    @inline(__always)
+    private static func evaluateAllReal(
+        maxDegree L: Int,
+        z: Float64,
+        j: UnsafeMutablePointer<Float64>,
+        y: UnsafeMutablePointer<Float64>,
+        h1: UnsafeMutablePointer<Complex128>,
+        h2: UnsafeMutablePointer<Complex128>,
+        jPrime: UnsafeMutablePointer<Float64>,
+        yPrime: UnsafeMutablePointer<Float64>,
+        h1Prime: UnsafeMutablePointer<Complex128>,
+        h2Prime: UnsafeMutablePointer<Complex128>
+    ) {
+        evaluate(
+            maxDegree: L,
+            z: z,
+            j: j,
+            y: y,
+            h1: h1,
+            h2: h2,
+            jPrime: jPrime,
+            yPrime: yPrime,
+            h1Prime: h1Prime,
+            h2Prime: h2Prime
         )
     }
 
@@ -305,28 +307,36 @@ public enum SphericalBessel: Sendable {
 
         if z.real == 0.0 && z.imag == 0.0 {
             for l in 0...L {
-                let jl = Complex128(real: (l == 0) ? 1.0 : 0.0, imag: 0.0)
-                let jpl = Complex128(real: (l == 1) ? (1.0 / 3.0) : 0.0, imag: 0.0)
-                jOut?[l] = jl
-                jPrimeOut?[l] = jpl
-                yOut?[l] = Complex128(real: -.infinity, imag: 0.0)
-                yPrimeOut?[l] = Complex128(real: .infinity, imag: 0.0)
-                h1Out?[l] = Complex128(real: jl.real, imag: -.infinity)
-                h2Out?[l] = Complex128(real: jl.real, imag: .infinity)
-                h1PrimeOut?[l] = Complex128(real: jpl.real, imag: .infinity)
-                h2PrimeOut?[l] = Complex128(real: jpl.real, imag: -.infinity)
+                let jl: Float64 = switch l {
+                case 0: 1.0
+                default: 0.0
+                }
+                let jpl: Float64 = switch l {
+                case 1: 1.0 / 3.0
+                default: 0.0
+                }
+                jOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jl, 0.0)))
+                jPrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jpl, 0.0)))
+                yOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(-.infinity, 0.0)))
+                yPrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(.infinity, 0.0)))
+                h1Out?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jl, -.infinity)))
+                h2Out?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jl, .infinity)))
+                h1PrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jpl, .infinity)))
+                h2PrimeOut?[l] = Complex128(rawValue: complex_make(SIMD2<Float64>(jpl, -.infinity)))
             }
             return
         }
 
         let needSingular = (yOut != nil || h1Out != nil || h2Out != nil || yPrimeOut != nil || h1PrimeOut != nil || h2PrimeOut != nil)
 
-        withUnsafeTemporaryAllocation(of: Complex128.self, capacity: needSingular ? (4 * extCount) : extCount) { scratch in
+        withUnsafeTemporaryAllocation(of: complex128_t.self, capacity: needSingular ? (4 * extCount) : extCount) { scratch in
             let jBuf = scratch.baseAddress!
-            computeComplexJSequence(maxDegree: L + 1, z: z, into: jBuf)
+            computeComplexJSequence(maxDegree: L + 1, z: z.rawValue, into: jBuf)
 
-            for l in 0...L {
-                jOut?[l] = jBuf[l]
+            if let jOut {
+                for l in 0...L {
+                    jOut[l] = Complex128(rawValue: jBuf[l])
+                }
             }
             if let jPrimeOut {
                 fillComplexDerivative(maxDegree: L, seq: jBuf, into: jPrimeOut)
@@ -339,7 +349,7 @@ public enum SphericalBessel: Sendable {
 
             computeComplexSingularSequences(
                 maxDegree: L + 1,
-                z: z,
+                z: z.rawValue,
                 jSeq: jBuf,
                 ySeq: yBuf,
                 h1Seq: h1Buf,
@@ -347,9 +357,9 @@ public enum SphericalBessel: Sendable {
             )
 
             for l in 0...L {
-                yOut?[l] = yBuf[l]
-                h1Out?[l] = h1Buf[l]
-                h2Out?[l] = h2Buf[l]
+                yOut?[l] = Complex128(rawValue: yBuf[l])
+                h1Out?[l] = Complex128(rawValue: h1Buf[l])
+                h2Out?[l] = Complex128(rawValue: h2Buf[l])
             }
             if let yPrimeOut {
                 fillComplexDerivative(maxDegree: L, seq: yBuf, into: yPrimeOut)
@@ -386,34 +396,18 @@ public enum SphericalBessel: Sendable {
         var h1pArr = [Complex128](repeating: .zero, count: count)
         var h2pArr = [Complex128](repeating: .zero, count: count)
 
-        jArr.withUnsafeMutableBufferPointer { jB in
-            yArr.withUnsafeMutableBufferPointer { yB in
-                h1Arr.withUnsafeMutableBufferPointer { h1B in
-                    h2Arr.withUnsafeMutableBufferPointer { h2B in
-                        jpArr.withUnsafeMutableBufferPointer { jpB in
-                            ypArr.withUnsafeMutableBufferPointer { ypB in
-                                h1pArr.withUnsafeMutableBufferPointer { h1pB in
-                                    h2pArr.withUnsafeMutableBufferPointer { h2pB in
-                                        evaluate(
-                                            maxDegree: L,
-                                            z: z,
-                                            j: jB.baseAddress,
-                                            y: yB.baseAddress,
-                                            h1: h1B.baseAddress,
-                                            h2: h2B.baseAddress,
-                                            jPrime: jpB.baseAddress,
-                                            yPrime: ypB.baseAddress,
-                                            h1Prime: h1pB.baseAddress,
-                                            h2Prime: h2pB.baseAddress
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        evaluateAllComplex(
+            maxDegree: L,
+            z: z,
+            j: &jArr,
+            y: &yArr,
+            h1: &h1Arr,
+            h2: &h2Arr,
+            jPrime: &jpArr,
+            yPrime: &ypArr,
+            h1Prime: &h1pArr,
+            h2Prime: &h2pArr
+        )
 
         return SphericalBesselComplexResult(
             j: jArr,
@@ -424,6 +418,33 @@ public enum SphericalBessel: Sendable {
             yPrime: ypArr,
             h1Prime: h1pArr,
             h2Prime: h2pArr
+        )
+    }
+
+    @inline(__always)
+    private static func evaluateAllComplex(
+        maxDegree L: Int,
+        z: Complex128,
+        j: UnsafeMutablePointer<Complex128>,
+        y: UnsafeMutablePointer<Complex128>,
+        h1: UnsafeMutablePointer<Complex128>,
+        h2: UnsafeMutablePointer<Complex128>,
+        jPrime: UnsafeMutablePointer<Complex128>,
+        yPrime: UnsafeMutablePointer<Complex128>,
+        h1Prime: UnsafeMutablePointer<Complex128>,
+        h2Prime: UnsafeMutablePointer<Complex128>
+    ) {
+        evaluate(
+            maxDegree: L,
+            z: z,
+            j: j,
+            y: y,
+            h1: h1,
+            h2: h2,
+            jPrime: jPrime,
+            yPrime: yPrime,
+            h1Prime: h1Prime,
+            h2Prime: h2Prime
         )
     }
 
@@ -463,23 +484,25 @@ public enum SphericalBessel: Sendable {
         }
     }
 
-    // MARK: - Internal Real Kernels
+    // MARK: - Internal Real FMA Kernels
 
     @inline(__always)
     private static func realBesselSeriesJ(degree l: Int, z: Float64) -> Float64 {
-        // Prefactor z^l / (2l + 1)!! accumulated stably for |z| <= 1
         var prefactor = 1.0
         if l >= 1 {
             for k in 1...l {
-                prefactor *= z / Float64(2 * k + 1)
+                prefactor *= z / Darwin.fma(2.0, Float64(k), 1.0)
                 if prefactor == 0.0 { return 0.0 }
             }
         }
         let minusHalfZ2 = -0.5 * z * z
+        let twoLPlusOne = Darwin.fma(2.0, Float64(l), 1.0)
         var sum = 1.0
         var term = 1.0
         for k in 1...20 {
-            term *= minusHalfZ2 / (Float64(k) * Float64(2 * l + 2 * k + 1))
+            let fk = Float64(k)
+            let denom = fk * Darwin.fma(2.0, fk, twoLPlusOne)
+            term *= minusHalfZ2 / denom
             sum += term
             if abs(term) <= abs(sum) * 1e-17 { break }
         }
@@ -505,12 +528,13 @@ public enum SphericalBessel: Sendable {
         let invZ = 1.0 / z
         out[0] = sinZ * invZ
         guard N >= 1 else { return }
-        out[1] = (sinZ * invZ - cosZ) * invZ
+        out[1] = Darwin.fma(sinZ, invZ, -cosZ) * invZ
 
         let nUp = min(N, max(1, Int(absZ)))
         if nUp >= 2 {
-            for m in 1..<(nUp) {
-                out[m + 1] = Float64(2 * m + 1) * invZ * out[m] - out[m - 1]
+            for m in 1..<nUp {
+                let coeff = Darwin.fma(2.0, Float64(m), 1.0) * invZ
+                out[m + 1] = Darwin.fma(coeff, out[m], -out[m - 1])
             }
         }
 
@@ -521,7 +545,8 @@ public enum SphericalBessel: Sendable {
         let startM = max(N, Int(absZ.rounded(.up))) + padding
         var ratio = 0.0
         for m in stride(from: startM, through: nUp + 1, by: -1) {
-            ratio = 1.0 / (Float64(2 * m + 1) * invZ - ratio)
+            let diag = Darwin.fma(2.0, Float64(m), 1.0) * invZ
+            ratio = 1.0 / (diag - ratio)
             if m <= N {
                 out[m] = ratio
             }
@@ -540,80 +565,72 @@ public enum SphericalBessel: Sendable {
     ) {
         let cosZ = Darwin.cos(z)
         let invZ = 1.0 / z
-        out[0] = -cosZ * invZ
-        guard N >= 1 else { return }
-        out[1] = -cosZ * invZ * invZ - j0
-        if N >= 2 {
+        let y0 = -cosZ * invZ
+        out[0] = y0
+        switch N {
+        case 0:
+            return
+        case 1:
+            out[1] = Darwin.fma(y0, invZ, -j0)
+        default:
+            out[1] = Darwin.fma(y0, invZ, -j0)
             for m in 1..<N {
-                out[m + 1] = Float64(2 * m + 1) * invZ * out[m] - out[m - 1]
+                let coeff = Darwin.fma(2.0, Float64(m), 1.0) * invZ
+                out[m + 1] = Darwin.fma(coeff, out[m], -out[m - 1])
             }
         }
     }
 
-    // MARK: - Internal Complex Elementary & Recurrence Kernels
-
     @inline(__always)
-    private static func complexSin(_ z: Complex128) -> Complex128 {
-        Complex128(
-            real: Darwin.sin(z.real) * Darwin.cosh(z.imag),
-            imag: Darwin.cos(z.real) * Darwin.sinh(z.imag)
-        )
+    private static func fillRealDerivative(
+        maxDegree L: Int,
+        seq: UnsafePointer<Float64>,
+        into out: UnsafeMutablePointer<Float64>
+    ) {
+        out[0] = -seq[1]
+        guard L >= 1 else { return }
+        for l in 1...L {
+            let fl = Float64(l)
+            out[l] = Darwin.fma(fl, seq[l - 1], -(fl + 1.0) * seq[l + 1]) / Darwin.fma(2.0, fl, 1.0)
+        }
     }
 
-    @inline(__always)
-    private static func complexCos(_ z: Complex128) -> Complex128 {
-        Complex128(
-            real: Darwin.cos(z.real) * Darwin.cosh(z.imag),
-            imag: -Darwin.sin(z.real) * Darwin.sinh(z.imag)
-        )
-    }
-
-    /// Evaluates $e^{i z} = e^{-z_i} (\cos z_r + i \sin z_r)$.
-    @inline(__always)
-    private static func complexExpIZ(_ z: Complex128) -> Complex128 {
-        let mag = Darwin.exp(-z.imag)
-        return Complex128(real: mag * Darwin.cos(z.real), imag: mag * Darwin.sin(z.real))
-    }
-
-    /// Evaluates $e^{-i z} = e^{+z_i} (\cos z_r - i \sin z_r)$.
-    @inline(__always)
-    private static func complexExpMinusIZ(_ z: Complex128) -> Complex128 {
-        let mag = Darwin.exp(z.imag)
-        return Complex128(real: mag * Darwin.cos(z.real), imag: -mag * Darwin.sin(z.real))
-    }
+    // MARK: - Internal Complex SIMD / AMX Kernels
 
     @inline(__always)
-    private static func complexBesselSeriesJ(degree l: Int, z: Complex128) -> Complex128 {
-        var prefactor = Complex128(real: 1.0, imag: 0.0)
+    private static func complexBesselSeriesJ(degree l: Int, z: complex128_t) -> complex128_t {
+        var prefactor = complex_new(1.0)
         if l >= 1 {
             for k in 1...l {
-                prefactor = (prefactor * z) / Float64(2 * k + 1)
-                if prefactor.real == 0.0 && prefactor.imag == 0.0 {
-                    return .zero
+                prefactor = div(mul(prefactor, z), Darwin.fma(2.0, Float64(k), 1.0))
+                if prefactor.r == 0.0 && prefactor.i == 0.0 {
+                    return complex_new(0.0)
                 }
             }
         }
-        let minusHalfZ2 = (z * z) * (-0.5)
-        var sum = Complex128(real: 1.0, imag: 0.0)
-        var term = Complex128(real: 1.0, imag: 0.0)
+        let minusHalfZ2 = mul(mul(z, z), -0.5)
+        let twoLPlusOne = Darwin.fma(2.0, Float64(l), 1.0)
+        var sum = complex_new(1.0)
+        var term = complex_new(1.0)
         for k in 1...20 {
-            let denom = Float64(k) * Float64(2 * l + 2 * k + 1)
-            term = (term * minusHalfZ2) / denom
-            sum = sum + term
-            if term.magnitudeSquared <= sum.magnitudeSquared * 1e-34 {
+            let fk = Float64(k)
+            let denom = fk * Darwin.fma(2.0, fk, twoLPlusOne)
+            term = div(mul(term, minusHalfZ2), denom)
+            sum = add(sum, term)
+            if length_squared(term) <= length_squared(sum) * 1e-34 {
                 break
             }
         }
-        return prefactor * sum
+        return mul(prefactor, sum)
     }
 
     @inline(__always)
     private static func computeComplexJSequence(
         maxDegree N: Int,
-        z: Complex128,
-        into out: UnsafeMutablePointer<Complex128>
+        z: complex128_t,
+        into out: UnsafeMutablePointer<complex128_t>
     ) {
-        let absZ = z.magnitude
+        let absZ = length(z)
         if absZ <= 1.0 {
             for l in 0...N {
                 out[l] = complexBesselSeriesJ(degree: l, z: z)
@@ -621,30 +638,25 @@ public enum SphericalBessel: Sendable {
             return
         }
 
-        let one = Complex128(real: 1.0, imag: 0.0)
-        let invZ = one / z
-        let sinZ = complexSin(z)
-        let cosZ = complexCos(z)
-        out[0] = sinZ * invZ
+        let invZ = div(1.0, z)
+        let sinZ = libcsin(z)
+        let cosZ = libccos(z)
+        out[0] = mul(sinZ, invZ)
         guard N >= 1 else { return }
 
-        // All zeros of j_m(z) lie on the real axis at |z| > m + 1.
-        // Only step upward up to floor(|Re(z)|) when near the real axis; otherwise downward ratio
-        // all the way to m = 1 avoids exponential loss of precision for large |Im(z)|.
-        let absZr = abs(z.real)
-        let nUp: Int
-        if abs(z.imag) <= 0.5 && absZr >= 1.0 {
-            nUp = min(N, Int(absZr))
-        } else {
-            nUp = 0
-        }
+        let absZr = abs(z.r)
+        let nUp: Int = (abs(z.i) <= 0.5 && absZr >= 1.0) ? min(N, Int(absZr)) : 0
 
-        if nUp >= 1 {
-            out[1] = (sinZ * invZ - cosZ) * invZ
-            if nUp >= 2 {
-                for m in 1..<nUp {
-                    out[m + 1] = invZ * Float64(2 * m + 1) * out[m] - out[m - 1]
-                }
+        switch nUp {
+        case 0:
+            break
+        case 1:
+            out[1] = mul(cfma(sinZ, invZ, neg(cosZ)), invZ)
+        default:
+            out[1] = mul(cfma(sinZ, invZ, neg(cosZ)), invZ)
+            for m in 1..<nUp {
+                let coeff = mul(invZ, Darwin.fma(2.0, Float64(m), 1.0))
+                out[m + 1] = cfma(coeff, out[m], neg(out[m - 1]))
             }
         }
 
@@ -652,87 +664,104 @@ public enum SphericalBessel: Sendable {
 
         let padding = 45 + Int(10.0 * Darwin.cbrt(max(1.0, absZ)))
         let startM = max(N, Int(absZ.rounded(.up))) + padding
-        var ratio = Complex128.zero
+        var ratio = complex_new(0.0)
         for m in stride(from: startM, through: nUp + 1, by: -1) {
-            let diag = invZ * Float64(2 * m + 1)
-            ratio = one / (diag - ratio)
+            let diag = mul(invZ, Darwin.fma(2.0, Float64(m), 1.0))
+            ratio = div(1.0, sub(diag, ratio))
             if m <= N {
                 out[m] = ratio
             }
         }
         for m in (nUp + 1)...N {
-            out[m] = out[m - 1] * out[m]
+            out[m] = mul(out[m - 1], out[m])
         }
     }
 
     @inline(__always)
     private static func computeComplexSingularSequences(
         maxDegree N: Int,
-        z: Complex128,
-        jSeq: UnsafePointer<Complex128>,
-        ySeq: UnsafeMutablePointer<Complex128>,
-        h1Seq: UnsafeMutablePointer<Complex128>,
-        h2Seq: UnsafeMutablePointer<Complex128>
+        z: complex128_t,
+        jSeq: UnsafePointer<complex128_t>,
+        ySeq: UnsafeMutablePointer<complex128_t>,
+        h1Seq: UnsafeMutablePointer<complex128_t>,
+        h2Seq: UnsafeMutablePointer<complex128_t>
     ) {
-        let one = Complex128(real: 1.0, imag: 0.0)
-        let imagUnit = Complex128.I
-        let minusImagUnit = Complex128(real: 0.0, imag: -1.0)
-        let invZ = one / z
+        let invZ = div(1.0, z)
+        let posI = complex_make(SIMD2<Float64>(0.0, 1.0))
+        let negI = complex_make(SIMD2<Float64>(0.0, -1.0))
 
-        if abs(z.imag) <= 1.0 {
-            // Near the real axis: upward recurrence on y_l is unconditionally non-cancelling
-            let cosZ = complexCos(z)
-            ySeq[0] = -(cosZ * invZ)
-            if N >= 1 {
-                ySeq[1] = -(cosZ * invZ * invZ) - jSeq[0]
-                if N >= 2 {
-                    for m in 1..<N {
-                        ySeq[m + 1] = invZ * Float64(2 * m + 1) * ySeq[m] - ySeq[m - 1]
-                    }
+        if abs(z.i) <= 1.0 {
+            let cosZ = libccos(z)
+            let y0 = neg(mul(cosZ, invZ))
+            ySeq[0] = y0
+            switch N {
+            case 0:
+                break
+            case 1:
+                ySeq[1] = cfma(y0, invZ, neg(jSeq[0]))
+            default:
+                ySeq[1] = cfma(y0, invZ, neg(jSeq[0]))
+                for m in 1..<N {
+                    let coeff = mul(invZ, Darwin.fma(2.0, Float64(m), 1.0))
+                    ySeq[m + 1] = cfma(coeff, ySeq[m], neg(ySeq[m - 1]))
                 }
             }
             for l in 0...N {
-                let jl = jSeq[l]
-                let iyl = imagUnit * ySeq[l]
-                h1Seq[l] = jl + iyl
-                h2Seq[l] = jl - iyl
+                let jl = jSeq[l].vector
+                let yl = ySeq[l].vector
+                let iyl = SIMD2<Float64>(-yl.y, yl.x)
+                h1Seq[l] = complex_make(jl + iyl)
+                h2Seq[l] = complex_make(jl - iyl)
             }
-        } else if z.imag > 1.0 {
-            // Upper half-plane: h_l^(1)(z) ~ (-i)^(l+1) e^{iz} / z has pure e^{iz} factor (decays cleanly,
-            // monotonically forward-stable in l without e^{-iz} contamination).
-            let expIZ = complexExpIZ(z)
-            h1Seq[0] = minusImagUnit * expIZ * invZ
-            if N >= 1 {
-                h1Seq[1] = h1Seq[0] * (invZ - imagUnit)
-                if N >= 2 {
-                    for m in 1..<N {
-                        h1Seq[m + 1] = invZ * Float64(2 * m + 1) * h1Seq[m] - h1Seq[m - 1]
-                    }
+        } else if z.i > 1.0 {
+            // Upper half-plane: e^{i z} = cexp((-z_i) + i z_r)
+            let expIZ = libcexp(complex_make(SIMD2<Float64>(-z.i, z.r)))
+            let h10 = mul(mul(negI, expIZ), invZ)
+            h1Seq[0] = h10
+            switch N {
+            case 0:
+                break
+            case 1:
+                h1Seq[1] = mul(h10, sub(invZ, posI))
+            default:
+                h1Seq[1] = mul(h10, sub(invZ, posI))
+                for m in 1..<N {
+                    let coeff = mul(invZ, Darwin.fma(2.0, Float64(m), 1.0))
+                    h1Seq[m + 1] = cfma(coeff, h1Seq[m], neg(h1Seq[m - 1]))
                 }
             }
             for l in 0...N {
-                let jl = jSeq[l]
-                let h1l = h1Seq[l]
-                ySeq[l] = minusImagUnit * (h1l - jl)
-                h2Seq[l] = jl * 2.0 - h1l
+                let jl = jSeq[l].vector
+                let h1l = h1Seq[l].vector
+                let diff = h1l - jl
+                // y_l = -i * (h1_l - j_l) = (diff.y, -diff.x)
+                ySeq[l] = complex_make(SIMD2<Float64>(diff.y, -diff.x))
+                h2Seq[l] = complex_make(simd_muladd(SIMD2<Float64>(repeating: 2.0), jl, -h1l))
             }
         } else {
-            // Lower half-plane (z.imag < -1.0): h_l^(2)(z) = i e^{-iz} / z * ... is pure e^{-iz}.
-            let expMinusIZ = complexExpMinusIZ(z)
-            h2Seq[0] = imagUnit * expMinusIZ * invZ
-            if N >= 1 {
-                h2Seq[1] = h2Seq[0] * (invZ + imagUnit)
-                if N >= 2 {
-                    for m in 1..<N {
-                        h2Seq[m + 1] = invZ * Float64(2 * m + 1) * h2Seq[m] - h2Seq[m - 1]
-                    }
+            // Lower half-plane (z.i < -1.0): e^{-i z} = cexp(z_i - i z_r)
+            let expMinusIZ = libcexp(complex_make(SIMD2<Float64>(z.i, -z.r)))
+            let h20 = mul(mul(posI, expMinusIZ), invZ)
+            h2Seq[0] = h20
+            switch N {
+            case 0:
+                break
+            case 1:
+                h2Seq[1] = mul(h20, add(invZ, posI))
+            default:
+                h2Seq[1] = mul(h20, add(invZ, posI))
+                for m in 1..<N {
+                    let coeff = mul(invZ, Darwin.fma(2.0, Float64(m), 1.0))
+                    h2Seq[m + 1] = cfma(coeff, h2Seq[m], neg(h2Seq[m - 1]))
                 }
             }
             for l in 0...N {
-                let jl = jSeq[l]
-                let h2l = h2Seq[l]
-                ySeq[l] = imagUnit * (h2l - jl)
-                h1Seq[l] = jl * 2.0 - h2l
+                let jl = jSeq[l].vector
+                let h2l = h2Seq[l].vector
+                let diff = h2l - jl
+                // y_l = +i * (h2_l - j_l) = (-diff.y, diff.x)
+                ySeq[l] = complex_make(SIMD2<Float64>(-diff.y, diff.x))
+                h1Seq[l] = complex_make(simd_muladd(SIMD2<Float64>(repeating: 2.0), jl, -h2l))
             }
         }
     }
@@ -740,14 +769,20 @@ public enum SphericalBessel: Sendable {
     @inline(__always)
     private static func fillComplexDerivative(
         maxDegree L: Int,
-        seq: UnsafePointer<Complex128>,
+        seq: UnsafePointer<complex128_t>,
         into out: UnsafeMutablePointer<Complex128>
     ) {
-        out[0] = -seq[1]
+        out[0] = Complex128(rawValue: neg(seq[1]))
         guard L >= 1 else { return }
         for l in 1...L {
             let fl = Float64(l)
-            out[l] = (seq[l - 1] * fl - seq[l + 1] * (fl + 1.0)) / (2.0 * fl + 1.0)
+            let invDenom = 1.0 / Darwin.fma(2.0, fl, 1.0)
+            let numVec = simd_muladd(
+                SIMD2<Float64>(repeating: fl),
+                seq[l - 1].vector,
+                -(fl + 1.0) * seq[l + 1].vector
+            )
+            out[l] = Complex128(rawValue: complex_make(numVec * invDenom))
         }
     }
 }

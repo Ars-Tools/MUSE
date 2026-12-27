@@ -167,7 +167,7 @@ let package = Package(
 		),
 		.target(
 			name: "Special",
-			dependencies: ["Numerics"],
+			dependencies: ["Numerics", "AltVec", "AMX"],
 			path: "Special/Sources",
 			cSettings: [
 				.define("ACCELERATE_NEW_LAPACK"),

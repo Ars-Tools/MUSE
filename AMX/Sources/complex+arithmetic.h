@@ -19,6 +19,45 @@ complex128_t const complex_new(float64_t const r) {
         .scalar = r
     };
 }
+__attribute__((always_inline, overloadable)) inline static
+complex64_t const complex_make(simd_float2 const v) {
+    return (complex64_t const) {
+        .vector = v
+    };
+}
+__attribute__((always_inline, overloadable)) inline static
+complex128_t const complex_make(simd_double2 const v) {
+    return (complex128_t const) {
+        .vector = v
+    };
+}
+// MARK: cfma
+__attribute__((always_inline, overloadable)) inline static
+complex64_t const cfma(complex64_t const a, complex64_t const b, complex64_t const c) {
+    simd_float2 const t = simd_muladd(simd_make_float2(a.r, a.r), b.vector, c.vector);
+    return (complex64_t const) {
+        .vector = simd_muladd(simd_make_float2(-a.i, a.i), simd_make_float2(b.i, b.r), t)
+    };
+}
+__attribute__((always_inline, overloadable)) inline static
+complex128_t const cfma(complex128_t const a, complex128_t const b, complex128_t const c) {
+    simd_double2 const t = simd_muladd(simd_make_double2(a.r, a.r), b.vector, c.vector);
+    return (complex128_t const) {
+        .vector = simd_muladd(simd_make_double2(-a.i, a.i), simd_make_double2(b.i, b.r), t)
+    };
+}
+__attribute__((always_inline, overloadable)) inline static
+complex64_t const cfma(float32_t const a, complex64_t const b, complex64_t const c) {
+    return (complex64_t const) {
+        .vector = simd_muladd(simd_make_float2(a, a), b.vector, c.vector)
+    };
+}
+__attribute__((always_inline, overloadable)) inline static
+complex128_t const cfma(float64_t const a, complex128_t const b, complex128_t const c) {
+    return (complex128_t const) {
+        .vector = simd_muladd(simd_make_double2(a, a), b.vector, c.vector)
+    };
+}
 // MARK: neg
 __attribute__((always_inline, overloadable)) inline static
 complex64_t const neg(complex64_t const x) {

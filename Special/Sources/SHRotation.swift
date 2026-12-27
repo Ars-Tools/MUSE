@@ -2,11 +2,14 @@
 //  SHRotation.swift
 //  MUSE
 //
-//  3D rotation of real spherical harmonics via the Ivanic–Ruedenberg recurrence.
+//  3D rotation of real spherical harmonics via the Ivanic–Ruedenberg recurrence,
+//  accelerated with SIMD3/simd_double3x3 and BLAS dgemv.
 //
 
 import Darwin
 import simd
+import BLAS
+import AltVec
 
 /// Block-diagonal 3D rotation operator $M(R) = \bigoplus_{\ell=0}^L R^{(\ell)}$ for real spherical harmonics
 /// in ACN ordering.
@@ -15,11 +18,6 @@ import simd
 /// $$\mathbf{y}(R \mathbf{u}) = M(R) \, \mathbf{y}(\mathbf{u}) \qquad \forall \mathbf{u} \in S^2,$$
 /// where $\mathbf{y}(\mathbf{u})$ is evaluated by ``SphericalHarmonics/evaluateReal(maxDegree:direction:normalization:condonShortley:)``
 /// with matching `condonShortley` setting.
-///
-/// Equivalently, if an acoustic / Ambisonic field $f(\mathbf{u}) = \sum_{\ell,m} c_{\ell,m} Y_{\ell,m}(\mathbf{u})$
-/// is actively rotated by $R$ ($f'(\mathbf{u}) = f(R^{-1}\mathbf{u})$), its rotated ACN coefficients are
-/// $\mathbf{c}' = M(R) \, \mathbf{c}$. Passing `transpose = true` applies $M(R)^\top = M(R^{-1})$
-/// (passive / listener-frame rotation $f(\mathbf{u}) \mapsto f(R\mathbf{u})$).
 ///
 /// Reference:
 /// - J. Ivanic & K. Ruedenberg, *J. Phys. Chem.* **100**, 6342–6347 (1996);
@@ -36,10 +34,9 @@ public struct SHRotation: Sendable {
     public var condonShortley: Bool
 
     /// Packed row-major blocks $R^{(0)}, R^{(1)}, \dots, R^{(L)}$.
-    /// Block $\ell$ begins at offset $\frac{\ell(2\ell - 1)(2\ell + 1)}{3}$ and has $(2\ell + 1)^2$ entries.
     private var storage: [Float64]
 
-    // MARK: - Block Geometry Helpers
+    // MARK: - Block Geometry & SO(3) Builders
 
     /// Packed storage offset of block $\ell$: $\sum_{k=0}^{\ell-1} (2k + 1)^2 = \frac{\ell(2\ell - 1)(2\ell + 1)}{3}$.
     @inlinable
@@ -53,6 +50,59 @@ public struct SHRotation: Sendable {
     @inline(__always)
     public static func totalBlockElements(maxDegree L: Int) -> Int {
         ((L + 1) * (2 * L + 1) * (2 * L + 3)) / 3
+    }
+
+    /// Converts a quaternion to an active $3 \times 3$ rotation matrix $R \in SO(3)$ using SIMD3 dot, cross, and FMA:
+    /// $$R \mathbf{v} = (w^2 - \|\mathbf{u}\|^2)\mathbf{v} + 2(\mathbf{u}\cdot\mathbf{v})\mathbf{u} + 2w(\mathbf{u}\times\mathbf{v}).$$
+    @inlinable
+    @inline(__always)
+    public static func fromQuaternion(_ q: simd_quatd) -> simd_double3x3 {
+        let len2 = simd_length_squared(q.vector)
+        guard len2 > 0.0 else { return matrix_identity_double3x3 }
+        let qv = q.vector * simd_rsqrt(len2)
+        let u = SIMD3<Float64>(qv.x, qv.y, qv.z)
+        let w = qv.w
+        let twoU = u + u
+        let twoW = w + w
+        let diag = Darwin.fma(-1.0, simd_dot(u, u), w * w)
+
+        let e0 = SIMD3<Float64>(1.0, 0.0, 0.0)
+        let e1 = SIMD3<Float64>(0.0, 1.0, 0.0)
+        let e2 = SIMD3<Float64>(0.0, 0.0, 1.0)
+
+        let c0 = simd_muladd(
+            SIMD3<Float64>(repeating: twoU.x), u,
+            simd_muladd(SIMD3<Float64>(repeating: twoW), simd_cross(u, e0), SIMD3<Float64>(diag, 0.0, 0.0))
+        )
+        let c1 = simd_muladd(
+            SIMD3<Float64>(repeating: twoU.y), u,
+            simd_muladd(SIMD3<Float64>(repeating: twoW), simd_cross(u, e1), SIMD3<Float64>(0.0, diag, 0.0))
+        )
+        let c2 = simd_muladd(
+            SIMD3<Float64>(repeating: twoU.z), u,
+            simd_muladd(SIMD3<Float64>(repeating: twoW), simd_cross(u, e2), SIMD3<Float64>(0.0, 0.0, diag))
+        )
+        return simd_double3x3(c0, c1, c2)
+    }
+
+    /// Constructs an active right-handed ZYZ Euler rotation matrix $R = R_z(\alpha) R_y(\beta) R_z(\gamma) \in SO(3)$
+    /// using SIMD3 FMA column composition.
+    @inlinable
+    @inline(__always)
+    public static func fromEulerZYZ(alpha: Float64, beta: Float64, gamma: Float64) -> simd_double3x3 {
+        let ca = Darwin.cos(alpha), sa = Darwin.sin(alpha)
+        let cb = Darwin.cos(beta), sb = Darwin.sin(beta)
+        let cg = Darwin.cos(gamma), sg = Darwin.sin(gamma)
+
+        // Columns of R_z(alpha) * R_y(beta)
+        let ab0 = SIMD3<Float64>(ca * cb, sa * cb, -sb)
+        let ab1 = SIMD3<Float64>(-sa, ca, 0.0)
+        let c2 = SIMD3<Float64>(ca * sb, sa * sb, cb)
+
+        // Post-multiply first two columns by R_z(gamma) via SIMD3 FMA
+        let c0 = simd_muladd(SIMD3<Float64>(repeating: cg), ab0, sg * ab1)
+        let c1 = simd_muladd(SIMD3<Float64>(repeating: -sg), ab0, cg * ab1)
+        return simd_double3x3(c0, c1, c2)
     }
 
     // MARK: - Initializers & Zero-Allocation Update
@@ -89,7 +139,24 @@ public struct SHRotation: Sendable {
     ) {
         self.init(
             maxDegree: L,
-            rotation: simd_matrix3x3(quaternion.normalized),
+            rotation: Self.fromQuaternion(quaternion),
+            normalization: normalization,
+            condonShortley: condonShortley
+        )
+    }
+
+    /// Precomputes the real spherical harmonic rotation blocks up to `maxDegree` from active ZYZ Euler angles.
+    public init(
+        maxDegree L: Int,
+        alpha: Float64,
+        beta: Float64,
+        gamma: Float64,
+        normalization: SHNormalization = .sn3d,
+        condonShortley: Bool = false
+    ) {
+        self.init(
+            maxDegree: L,
+            rotation: Self.fromEulerZYZ(alpha: alpha, beta: beta, gamma: gamma),
             normalization: normalization,
             condonShortley: condonShortley
         )
@@ -105,16 +172,12 @@ public struct SHRotation: Sendable {
     ) {
         if let normalization { self.normalization = normalization }
         if let condonShortley { self.condonShortley = condonShortley }
-        let L = self.maxDegree
-        let cs = self.condonShortley
-        storage.withUnsafeMutableBufferPointer { buffer in
-            Self.computeBlocks(
-                maxDegree: L,
-                rotation: rotation,
-                condonShortley: cs,
-                into: buffer.baseAddress!
-            )
-        }
+        Self.computeBlocks(
+            maxDegree: maxDegree,
+            rotation: rotation,
+            condonShortley: self.condonShortley,
+            into: &storage
+        )
     }
 
     /// Recomputes all rotation blocks in place for a new unit quaternion.
@@ -126,7 +189,7 @@ public struct SHRotation: Sendable {
         condonShortley: Bool? = nil
     ) {
         update(
-            rotation: simd_matrix3x3(quaternion.normalized),
+            rotation: Self.fromQuaternion(quaternion),
             normalization: normalization,
             condonShortley: condonShortley
         )
@@ -153,47 +216,54 @@ public struct SHRotation: Sendable {
         return Array(storage[base..<(base + count)])
     }
 
-    // MARK: - Applying the Rotation (RT-Safe Pointer & Array APIs)
+    // MARK: - Applying the Rotation (RT-Safe SIMD + BLAS Pointer & Array APIs)
 
     /// Applies the precomputed block-diagonal SH rotation to an ACN vector of length `(maxDegree + 1)^2`.
     ///
-    /// Safe even when `UnsafePointer(output) == input` (in-place rotation) for `maxDegree <= 64`,
-    /// with zero heap allocations and zero locks.
+    /// Safe even when `UnsafePointer(output) == input` (in-place rotation), with zero heap allocations.
     public func apply(
         input: UnsafePointer<Float64>,
         output: UnsafeMutablePointer<Float64>,
         transpose: Bool = false
     ) {
         let L = maxDegree
+        output[0] = input[0]
+        guard L >= 1 else { return }
+
         storage.withUnsafeBufferPointer { buf in
             let blocks = buf.baseAddress!
+
+            // l = 1 via hardware simd_double3x3 * SIMD3<Float64>
+            let b1 = blocks + 1
+            let row0 = SIMD3<Float64>(b1[0], b1[1], b1[2])
+            let row1 = SIMD3<Float64>(b1[3], b1[4], b1[5])
+            let row2 = SIMD3<Float64>(b1[6], b1[7], b1[8])
+            let v1 = SIMD3<Float64>(input[1], input[2], input[3])
+            let out1 = transpose
+                ? (simd_double3x3(row0, row1, row2) * v1)
+                : (simd_double3x3(rows: [row0, row1, row2]) * v1)
+            output[1] = out1.x
+            output[2] = out1.y
+            output[3] = out1.z
+
+            guard L >= 2 else { return }
+
+            let op: op_t = transpose ? .N : .T
             withUnsafeTemporaryAllocation(of: Float64.self, capacity: 2 * L + 1) { temp in
                 let tmpPtr = temp.baseAddress!
-                for l in 0...L {
+                for l in 2...L {
                     let dim = 2 * l + 1
                     let acnBase = l * l
-                    let blockBase = Self.blockOffset(degree: l)
-                    for i in 0..<dim {
-                        tmpPtr[i] = input[acnBase + i]
-                    }
-                    if !transpose {
-                        for r in 0..<dim {
-                            var sum = 0.0
-                            let rowOffset = blockBase + r * dim
-                            for c in 0..<dim {
-                                sum += blocks[rowOffset + c] * tmpPtr[c]
-                            }
-                            output[acnBase + r] = sum
-                        }
-                    } else {
-                        for r in 0..<dim {
-                            var sum = 0.0
-                            for c in 0..<dim {
-                                sum += blocks[blockBase + c * dim + r] * tmpPtr[c]
-                            }
-                            output[acnBase + r] = sum
-                        }
-                    }
+                    let blockPtr = blocks + Self.blockOffset(degree: l)
+                    copy(dim, input.advanced(by: acnBase), 1, tmpPtr, 1)
+                    Float64.GEMV(
+                        m: dim, n: dim,
+                        α: 1.0,
+                        a: blockPtr, ld: dim, op: op,
+                        x: tmpPtr, inc: 1,
+                        β: 0.0,
+                        y: output.advanced(by: acnBase), inc: 1
+                    )
                 }
             }
         }
@@ -204,9 +274,7 @@ public struct SHRotation: Sendable {
         let count = SphericalHarmonics.componentCount(maxDegree: maxDegree)
         precondition(coefficients.count >= count, "coefficients array shorter than (maxDegree + 1)^2")
         return Array<Float64>(unsafeUninitializedCapacity: count) { outBuf, initializedCount in
-            coefficients.withUnsafeBufferPointer { inBuf in
-                apply(input: inBuf.baseAddress!, output: outBuf.baseAddress!, transpose: transpose)
-            }
+            apply(input: coefficients, output: outBuf.baseAddress!, transpose: transpose)
             initializedCount = count
         }
     }
@@ -214,7 +282,7 @@ public struct SHRotation: Sendable {
     // MARK: - Static One-Shot Rotation APIs (Zero-Allocation & Convenience)
 
     /// Computes and applies a 3D real SH rotation on the fly from a $3 \times 3$ rotation matrix
-    /// without heap allocation (uses temporary stack workspace for adjacent $\ell-1, \ell$ blocks).
+    /// without heap allocation.
     public static func rotate(
         maxDegree L: Int,
         rotation: simd_double3x3,
@@ -225,15 +293,13 @@ public struct SHRotation: Sendable {
         output: UnsafeMutablePointer<Float64>
     ) {
         precondition(L >= 0, "maxDegree must be non-negative")
-        _ = normalization // Block-diagonal SH rotation is identical across .orthonormal, .n3d, .sn3d
+        _ = normalization
 
-        // l = 0
         output[0] = input[0]
         guard L >= 1 else { return }
 
         let maxDim = 2 * L + 1
         let blockCap = maxDim * maxDim
-        // Allocate workspace for R^(1) (9) + prevBlock (blockCap) + currBlock (blockCap) + slice (maxDim)
         withUnsafeTemporaryAllocation(of: Float64.self, capacity: 9 + 2 * blockCap + maxDim) { scratch in
             let r1 = scratch.baseAddress!
             var prevBlock = r1 + 9
@@ -241,8 +307,6 @@ public struct SHRotation: Sendable {
             let slice = currBlock + blockCap
 
             fillDegree1Block(rotation: rotation, into: r1)
-
-            // Initialize prevBlock = R^(1) (un-phased Ivanic–Ruedenberg basis)
             for idx in 0..<9 {
                 prevBlock[idx] = r1[idx]
             }
@@ -268,7 +332,7 @@ public struct SHRotation: Sendable {
                         output: output,
                         sliceScratch: slice
                     )
-                    swap(&prevBlock, &currBlock)
+                    Swift.swap(&prevBlock, &currBlock)
                 }
             }
         }
@@ -286,7 +350,7 @@ public struct SHRotation: Sendable {
     ) {
         rotate(
             maxDegree: L,
-            rotation: simd_matrix3x3(quaternion.normalized),
+            rotation: fromQuaternion(quaternion),
             normalization: normalization,
             condonShortley: condonShortley,
             transpose: transpose,
@@ -307,17 +371,15 @@ public struct SHRotation: Sendable {
         let count = SphericalHarmonics.componentCount(maxDegree: L)
         precondition(coefficients.count >= count, "coefficients array shorter than (maxDegree + 1)^2")
         return Array<Float64>(unsafeUninitializedCapacity: count) { outBuf, initializedCount in
-            coefficients.withUnsafeBufferPointer { inBuf in
-                rotate(
-                    maxDegree: L,
-                    rotation: rotation,
-                    normalization: normalization,
-                    condonShortley: condonShortley,
-                    transpose: transpose,
-                    input: inBuf.baseAddress!,
-                    output: outBuf.baseAddress!
-                )
-            }
+            rotate(
+                maxDegree: L,
+                rotation: rotation,
+                normalization: normalization,
+                condonShortley: condonShortley,
+                transpose: transpose,
+                input: coefficients,
+                output: outBuf.baseAddress!
+            )
             initializedCount = count
         }
     }
@@ -333,7 +395,7 @@ public struct SHRotation: Sendable {
     ) -> [Float64] {
         rotate(
             maxDegree: L,
-            rotation: simd_matrix3x3(quaternion.normalized),
+            rotation: fromQuaternion(quaternion),
             normalization: normalization,
             condonShortley: condonShortley,
             transpose: transpose,
@@ -343,12 +405,6 @@ public struct SHRotation: Sendable {
 
     // MARK: - Ivanic–Ruedenberg Recurrence Implementation
 
-    /// Fills the $3 \times 3$ degree-1 block $R^{(1)}$ (for `condonShortley == false`, ordering $m = -1, 0, +1 \leftrightarrow y, z, x$).
-    ///
-    /// In Apple `simd`, `rotation[col][row]` represents entry $R_{\text{row}, \text{col}}$ with indices $(x, y, z) = (0, 1, 2)$:
-    /// $(R \mathbf{u})_{\text{row}} = \sum_{\text{col}} R_{\text{row}, \text{col}} u_{\text{col}}$.
-    /// Mapping $(u_y, u_z, u_x)^\top \mapsto (u'_y, u'_z, u'_x)^\top$ gives:
-    /// $$R^{(1)} = \begin{pmatrix} R_{yy} & R_{yz} & R_{yx} \\ R_{zy} & R_{zz} & R_{zx} \\ R_{xy} & R_{xz} & R_{xx} \end{pmatrix}.$$
     @inline(__always)
     private static func fillDegree1Block(rotation R: simd_double3x3, into out: UnsafeMutablePointer<Float64>) {
         let rxx = R[0][0], rxy = R[1][0], rxz = R[2][0]
@@ -363,22 +419,21 @@ public struct SHRotation: Sendable {
         out[6] = rxy; out[7] = rxz; out[8] = rxx
     }
 
-    /// Computes all packed blocks $R^{(0)} \dots R^{(L)}$ into `out`.
     private static func computeBlocks(
         maxDegree L: Int,
         rotation: simd_double3x3,
         condonShortley: Bool,
         into out: UnsafeMutablePointer<Float64>
     ) {
-        // l = 0
         out[0] = 1.0
-        guard L >= 1 else { return }
-
-        // First compute un-phased Ivanic–Ruedenberg blocks sequentially in `out`
-        let r1Ptr = out + blockOffset(degree: 1)
-        fillDegree1Block(rotation: rotation, into: r1Ptr)
-
-        if L >= 2 {
+        switch L {
+        case 0:
+            return
+        case 1:
+            fillDegree1Block(rotation: rotation, into: out + 1)
+        default:
+            let r1Ptr = out + 1
+            fillDegree1Block(rotation: rotation, into: r1Ptr)
             for l in 2...L {
                 let prevPtr = out + blockOffset(degree: l - 1)
                 let currPtr = out + blockOffset(degree: l)
@@ -386,7 +441,6 @@ public struct SHRotation: Sendable {
             }
         }
 
-        // If Condon–Shortley phase (-1)^|m| is requested, conjugate each block by S_{m,m} = (-1)^|m|
         if condonShortley {
             for l in 1...L {
                 let dim = 2 * l + 1
@@ -405,7 +459,7 @@ public struct SHRotation: Sendable {
         }
     }
 
-    /// Computes $R^{(\ell)}$ (un-phased Ivanic–Ruedenberg basis) from $R^{(1)}$ and $R^{(\ell-1)}$.
+    /// Computes $R^{(\ell)}$ (un-phased Ivanic–Ruedenberg basis) from $R^{(1)}$ and $R^{(\ell-1)}$ using FMA and `switch`.
     @inline(__always)
     private static func computeNextBlock(
         degree l: Int,
@@ -416,10 +470,18 @@ public struct SHRotation: Sendable {
         let dim = 2 * l + 1
         let prevDim = 2 * l - 1
         let fl = Float64(l)
+        let twoLMinusOne = Darwin.fma(2.0, fl, -1.0)
+        let edgeDenom = (2.0 * fl) * twoLMinusOne
+        let sqrt2 = 2.0.squareRoot()
 
         @inline(__always)
-        func r1Entry(_ i: Int, _ j: Int) -> Float64 {
-            r1[(i + 1) * 3 + (j + 1)]
+        func r1RowOffset(_ i: Int) -> Int {
+            switch i {
+            case -1: return 0
+            case 0: return 3
+            case 1: return 6
+            default: return (i + 1) * 3
+            }
         }
 
         @inline(__always)
@@ -430,12 +492,20 @@ public struct SHRotation: Sendable {
         // Centered P tensor helper _i P^l_{mu, m'} (with 1998 erratum for m' = -l)
         @inline(__always)
         func pTensor(_ i: Int, _ mu: Int, _ mp: Int) -> Float64 {
-            if mp == l {
-                return r1Entry(i, 1) * prevEntry(mu, l - 1) - r1Entry(i, -1) * prevEntry(mu, -l + 1)
-            } else if mp == -l {
-                return r1Entry(i, 1) * prevEntry(mu, -l + 1) + r1Entry(i, -1) * prevEntry(mu, l - 1)
-            } else {
-                return r1Entry(i, 0) * prevEntry(mu, mp)
+            let rOff = r1RowOffset(i)
+            switch mp {
+            case l:
+                return Darwin.fma(
+                    r1[rOff + 2], prevEntry(mu, l - 1),
+                    -r1[rOff] * prevEntry(mu, -l + 1)
+                )
+            case -l:
+                return Darwin.fma(
+                    r1[rOff + 2], prevEntry(mu, -l + 1),
+                    r1[rOff] * prevEntry(mu, l - 1)
+                )
+            default:
+                return r1[rOff + 1] * prevEntry(mu, mp)
             }
         }
 
@@ -444,59 +514,63 @@ public struct SHRotation: Sendable {
             let fm = Float64(m)
             let fAbsM = Float64(absM)
             let rowOffset = (m + l) * dim
+            let uNum = Darwin.fma(fl, fl, -(fm * fm))
+            let deltaM0: Float64 = (m == 0) ? 1.0 : 0.0
+            let vNum = (1.0 + deltaM0) * (fl + fAbsM - 1.0) * (fl + fAbsM)
+            let vSign = Darwin.fma(-2.0, deltaM0, 1.0)
+            let wNum = (m == 0) ? 0.0 : ((fl - fAbsM - 1.0) * (fl - fAbsM))
 
             for mp in -l...l {
                 let fmp = Float64(mp)
-                let denom: Float64 = (abs(mp) == l)
-                    ? (2.0 * fl * (2.0 * fl - 1.0))
-                    : ((fl + fmp) * (fl - fmp))
+                let invDenom: Float64 = switch abs(mp) {
+                case l:
+                    1.0 / edgeDenom
+                default:
+                    1.0 / Darwin.fma(fl, fl, -(fmp * fmp))
+                }
 
-                // u * U term (vanishes when |m| == l)
                 var total = 0.0
-                let uNum = (fl + fm) * (fl - fm)
+
+                // u * U term
                 if uNum > 0.0 {
-                    let uCoeff = Darwin.sqrt(uNum / denom)
-                    let uTerm = pTensor(0, m, mp)
-                    total += uCoeff * uTerm
+                    let uCoeff = Darwin.sqrt(uNum * invDenom)
+                    total = Darwin.fma(uCoeff, pTensor(0, m, mp), total)
                 }
 
                 // v * V term
-                let deltaM0: Float64 = (m == 0) ? 1.0 : 0.0
-                let vNum = (1.0 + deltaM0) * (fl + fAbsM - 1.0) * (fl + fAbsM)
                 if vNum > 0.0 {
-                    let vCoeff = 0.5 * Darwin.sqrt(vNum / denom) * (1.0 - 2.0 * deltaM0)
-                    let vTerm: Float64
-                    if m == 0 {
-                        vTerm = pTensor(1, 1, mp) + pTensor(-1, -1, mp)
-                    } else if m > 0 {
-                        if m == 1 {
-                            vTerm = 2.0.squareRoot() * pTensor(1, 0, mp)
-                        } else {
-                            vTerm = pTensor(1, m - 1, mp) - pTensor(-1, -m + 1, mp)
-                        }
-                    } else {
-                        if m == -1 {
-                            vTerm = 2.0.squareRoot() * pTensor(-1, 0, mp)
-                        } else {
-                            vTerm = pTensor(1, m + 1, mp) + pTensor(-1, -m - 1, mp)
-                        }
+                    let vCoeff = 0.5 * Darwin.sqrt(vNum * invDenom) * vSign
+                    let vTerm: Float64 = switch m {
+                    case 0:
+                        pTensor(1, 1, mp) + pTensor(-1, -1, mp)
+                    case 1:
+                        sqrt2 * pTensor(1, 0, mp)
+                    case -1:
+                        sqrt2 * pTensor(-1, 0, mp)
+                    case 2...:
+                        pTensor(1, m - 1, mp) - pTensor(-1, -m + 1, mp)
+                    case ...(-2):
+                        pTensor(1, m + 1, mp) + pTensor(-1, -m - 1, mp)
+                    default:
+                        0.0
                     }
-                    total += vCoeff * vTerm
+                    total = Darwin.fma(vCoeff, vTerm, total)
                 }
 
-                // w * W term (vanishes when m == 0 or l - |m| <= 1)
-                if m != 0 {
-                    let wNum = (fl - fAbsM - 1.0) * (fl - fAbsM)
-                    if wNum > 0.0 {
-                        let wCoeff = -0.5 * Darwin.sqrt(wNum / denom)
-                        let wTerm: Float64
-                        if m > 0 {
-                            wTerm = pTensor(1, m + 1, mp) + pTensor(-1, -m - 1, mp)
-                        } else {
-                            wTerm = pTensor(1, m - 1, mp) - pTensor(-1, -m + 1, mp)
-                        }
-                        total += wCoeff * wTerm
+                // w * W term
+                if wNum > 0.0 {
+                    let wCoeff = -0.5 * Darwin.sqrt(wNum * invDenom)
+                    let wTerm: Float64 = switch m {
+                    case 0:
+                        0.0
+                    case 1...:
+                        pTensor(1, m + 1, mp) + pTensor(-1, -m - 1, mp)
+                    case ...(-1):
+                        pTensor(1, m - 1, mp) - pTensor(-1, -m + 1, mp)
+                    default:
+                        0.0
                     }
+                    total = Darwin.fma(wCoeff, wTerm, total)
                 }
 
                 currBlock[rowOffset + (mp + l)] = total
@@ -504,7 +578,7 @@ public struct SHRotation: Sendable {
         }
     }
 
-    /// Applies an un-phased block $R^{(\ell)}$ (optionally conjugated by $(-1)^{|m|}$ and/or transposed) to degree $\ell$.
+    /// Applies an un-phased block $R^{(\ell)}$ via `simd_double3x3` (`l == 1`) or `BLAS` `dgemv` (`l >= 2`).
     @inline(__always)
     private static func applyBlock(
         degree l: Int,
@@ -515,33 +589,50 @@ public struct SHRotation: Sendable {
         output: UnsafeMutablePointer<Float64>,
         sliceScratch: UnsafeMutablePointer<Float64>
     ) {
-        let dim = 2 * l + 1
-        let acnBase = l * l
-        for i in 0..<dim {
-            let m = i - l
-            let s: Float64 = (condonShortley && ((abs(m) & 1) != 0)) ? -1.0 : 1.0
-            sliceScratch[i] = s * input[acnBase + i]
-        }
-        if !transpose {
-            for r in 0..<dim {
-                var sum = 0.0
-                let rowOffset = r * dim
-                for c in 0..<dim {
-                    sum += unphasedBlock[rowOffset + c] * sliceScratch[c]
+        switch l {
+        case 0:
+            output[0] = input[0]
+        case 1:
+            let phase = condonShortley ? SIMD3<Float64>(-1.0, 1.0, -1.0) : SIMD3<Float64>(repeating: 1.0)
+            let v = SIMD3<Float64>(input[1], input[2], input[3]) * phase
+            let r0 = SIMD3<Float64>(unphasedBlock[0], unphasedBlock[1], unphasedBlock[2])
+            let r1 = SIMD3<Float64>(unphasedBlock[3], unphasedBlock[4], unphasedBlock[5])
+            let r2 = SIMD3<Float64>(unphasedBlock[6], unphasedBlock[7], unphasedBlock[8])
+            let prod = (transpose
+                ? (simd_double3x3(r0, r1, r2) * v)
+                : (simd_double3x3(rows: [r0, r1, r2]) * v)) * phase
+            output[1] = prod.x
+            output[2] = prod.y
+            output[3] = prod.z
+        default:
+            let dim = 2 * l + 1
+            let acnBase = l * l
+            let outSlice = output.advanced(by: acnBase)
+            if condonShortley {
+                for i in 0..<dim {
+                    let s: Float64 = ((abs(i - l) & 1) != 0) ? -1.0 : 1.0
+                    sliceScratch[i] = s * input[acnBase + i]
                 }
-                let m = r - l
-                let s: Float64 = (condonShortley && ((abs(m) & 1) != 0)) ? -1.0 : 1.0
-                output[acnBase + r] = s * sum
+            } else {
+                copy(dim, input.advanced(by: acnBase), 1, sliceScratch, 1)
             }
-        } else {
-            for r in 0..<dim {
-                var sum = 0.0
-                for c in 0..<dim {
-                    sum += unphasedBlock[c * dim + r] * sliceScratch[c]
+
+            let op: op_t = transpose ? .N : .T
+            Float64.GEMV(
+                m: dim, n: dim,
+                α: 1.0,
+                a: unphasedBlock, ld: dim, op: op,
+                x: sliceScratch, inc: 1,
+                β: 0.0,
+                y: outSlice, inc: 1
+            )
+
+            if condonShortley {
+                for r in 0..<dim {
+                    if (abs(r - l) & 1) != 0 {
+                        outSlice[r] = -outSlice[r]
+                    }
                 }
-                let m = r - l
-                let s: Float64 = (condonShortley && ((abs(m) & 1) != 0)) ? -1.0 : 1.0
-                output[acnBase + r] = s * sum
             }
         }
     }
