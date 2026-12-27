@@ -22,6 +22,10 @@ let package = Package(
 			name: "MUSE.Essentials",
 			targets: ["Layout", "AltVec"]
 		),
+		.library(
+			name: "MUSE.Special",
+			targets: ["Special"]
+		),
     ],
 	dependencies: [
 		.package(url: "https://github.com/ars-tools/MUCE", branch: "release")
@@ -160,6 +164,24 @@ let package = Package(
                 .define("ACCELERATE_NEW_LAPACK"),
                 .define("ACCELERATE_LAPACK_ILP64")
             ]
+		),
+		.target(
+			name: "Special",
+			dependencies: ["Numerics"],
+			path: "Special/Sources",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
+		),
+		.testTarget(
+			name: "SpecialTests",
+			dependencies: ["Special", "Numerics"],
+			path: "Special/Tests",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
 		),
     ]
 )
