@@ -9,6 +9,8 @@ import func BLAS.scal
 import func BLAS.gemm
 import enum BLAS.op_t
 import func LAPACK.heev
+import func LAPACK.heevd
+import func LAPACK.hbevd
 import Dense
 import Sparse
 import typealias Numerics.Complex64
@@ -87,16 +89,72 @@ extension Complex64: SparseSolverCompatibleElement {
     public static func denseHermitianEigen(m: Int,
                                            a: UnsafeMutablePointer<Complex64>,
                                            ldA: Int,
-                                           w: UnsafeMutablePointer<Float32>) -> Int {
-        withUnsafeTemporaryAllocation(of: Float32.self, capacity: max(1, 3 * m - 2)) { rwork in
-            let rw = rwork.baseAddress.unsafelyUnwrapped
-            let query = heev(m, a.mutableRawPointer, max(1, ldA), .U, true, w, nil, -1, rw)
+                                           w: UnsafeMutablePointer<Float32>,
+                                           computeVectors: Bool) -> Int {
+        switch computeVectors {
+        case false:
+            let rw = UnsafeMutablePointer<Float32>.allocate(capacity: max(1, 3 * m - 2))
+            defer { rw.deallocate() }
+            let query = heev(m, a.mutableRawPointer, max(1, ldA), .U, false, w, nil, -1, rw)
             if query < 0 { return query }
-            return withUnsafeTemporaryAllocation(of: Complex64.self, capacity: max(1, query)) { work in
-                heev(m, a.mutableRawPointer, max(1, ldA), .U, true, w,
-                     work.baseAddress.unsafelyUnwrapped.mutableRawPointer, work.count, rw)
+            let lw = max(1, query)
+            let work = UnsafeMutablePointer<Complex64>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            return heev(m, a.mutableRawPointer, max(1, ldA), .U, false, w, work.mutableRawPointer, lw, rw)
+        case true:
+            var wQuery = Complex64.zero
+            var rwQuery: Float32 = 0
+            var iQuery: Int = 0
+            let qInfo = withUnsafeMutablePointer(to: &wQuery) { wp in
+                heevd(m, a.mutableRawPointer, max(1, ldA), .U, true, w,
+                      wp.mutableRawPointer, -1, &rwQuery, -1, &iQuery, -1)
             }
+            if qInfo != 0 { return qInfo }
+            let lw = max(1, Int(wQuery.real))
+            let lrw = max(1, Int(rwQuery))
+            let liw = max(1, iQuery)
+            let work = UnsafeMutablePointer<Complex64>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            let rwork = UnsafeMutablePointer<Float32>.allocate(capacity: lrw)
+            defer { rwork.deallocate() }
+            let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+            defer { iwork.deallocate() }
+            return heevd(m, a.mutableRawPointer, max(1, ldA), .U, true, w,
+                         work.mutableRawPointer, lw, rwork, lrw, iwork, liw)
         }
+    }
+
+    @discardableResult
+    @inlinable@_transparent
+    public static func bandedHermitianEigen(m: Int,
+                                            kd: Int,
+                                            ab: UnsafeMutablePointer<Complex64>,
+                                            ldAB: Int,
+                                            w: UnsafeMutablePointer<Float32>,
+                                            z: UnsafeMutablePointer<Complex64>,
+                                            ldZ: Int,
+                                            computeVectors: Bool) -> Int {
+        var wQuery = Complex64.zero
+        var rwQuery: Float32 = 0
+        var iQuery: Int = 0
+        let qInfo = withUnsafeMutablePointer(to: &wQuery) { wp in
+            hbevd(m, kd, ab.mutableRawPointer, max(1, ldAB), .U, computeVectors, w,
+                  z.mutableRawPointer, max(1, ldZ),
+                  wp.mutableRawPointer, -1, &rwQuery, -1, &iQuery, -1)
+        }
+        if qInfo != 0 { return qInfo }
+        let lw = max(1, Int(wQuery.real))
+        let lrw = max(1, Int(rwQuery))
+        let liw = max(1, iQuery)
+        let work = UnsafeMutablePointer<Complex64>.allocate(capacity: lw)
+        defer { work.deallocate() }
+        let rwork = UnsafeMutablePointer<Float32>.allocate(capacity: lrw)
+        defer { rwork.deallocate() }
+        let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+        defer { iwork.deallocate() }
+        return hbevd(m, kd, ab.mutableRawPointer, max(1, ldAB), .U, computeVectors, w,
+                     z.mutableRawPointer, max(1, ldZ),
+                     work.mutableRawPointer, lw, rwork, lrw, iwork, liw)
     }
 
     @inlinable@_transparent
@@ -355,16 +413,72 @@ extension Complex128: SparseSolverCompatibleElement {
     public static func denseHermitianEigen(m: Int,
                                            a: UnsafeMutablePointer<Complex128>,
                                            ldA: Int,
-                                           w: UnsafeMutablePointer<Float64>) -> Int {
-        withUnsafeTemporaryAllocation(of: Float64.self, capacity: max(1, 3 * m - 2)) { rwork in
-            let rw = rwork.baseAddress.unsafelyUnwrapped
-            let query = heev(m, a.mutableRawPointer, max(1, ldA), .U, true, w, nil, -1, rw)
+                                           w: UnsafeMutablePointer<Float64>,
+                                           computeVectors: Bool) -> Int {
+        switch computeVectors {
+        case false:
+            let rw = UnsafeMutablePointer<Float64>.allocate(capacity: max(1, 3 * m - 2))
+            defer { rw.deallocate() }
+            let query = heev(m, a.mutableRawPointer, max(1, ldA), .U, false, w, nil, -1, rw)
             if query < 0 { return query }
-            return withUnsafeTemporaryAllocation(of: Complex128.self, capacity: max(1, query)) { work in
-                heev(m, a.mutableRawPointer, max(1, ldA), .U, true, w,
-                     work.baseAddress.unsafelyUnwrapped.mutableRawPointer, work.count, rw)
+            let lw = max(1, query)
+            let work = UnsafeMutablePointer<Complex128>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            return heev(m, a.mutableRawPointer, max(1, ldA), .U, false, w, work.mutableRawPointer, lw, rw)
+        case true:
+            var wQuery = Complex128.zero
+            var rwQuery: Float64 = 0
+            var iQuery: Int = 0
+            let qInfo = withUnsafeMutablePointer(to: &wQuery) { wp in
+                heevd(m, a.mutableRawPointer, max(1, ldA), .U, true, w,
+                      wp.mutableRawPointer, -1, &rwQuery, -1, &iQuery, -1)
             }
+            if qInfo != 0 { return qInfo }
+            let lw = max(1, Int(wQuery.real))
+            let lrw = max(1, Int(rwQuery))
+            let liw = max(1, iQuery)
+            let work = UnsafeMutablePointer<Complex128>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            let rwork = UnsafeMutablePointer<Float64>.allocate(capacity: lrw)
+            defer { rwork.deallocate() }
+            let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+            defer { iwork.deallocate() }
+            return heevd(m, a.mutableRawPointer, max(1, ldA), .U, true, w,
+                         work.mutableRawPointer, lw, rwork, lrw, iwork, liw)
         }
+    }
+
+    @discardableResult
+    @inlinable@_transparent
+    public static func bandedHermitianEigen(m: Int,
+                                            kd: Int,
+                                            ab: UnsafeMutablePointer<Complex128>,
+                                            ldAB: Int,
+                                            w: UnsafeMutablePointer<Float64>,
+                                            z: UnsafeMutablePointer<Complex128>,
+                                            ldZ: Int,
+                                            computeVectors: Bool) -> Int {
+        var wQuery = Complex128.zero
+        var rwQuery: Float64 = 0
+        var iQuery: Int = 0
+        let qInfo = withUnsafeMutablePointer(to: &wQuery) { wp in
+            hbevd(m, kd, ab.mutableRawPointer, max(1, ldAB), .U, computeVectors, w,
+                  z.mutableRawPointer, max(1, ldZ),
+                  wp.mutableRawPointer, -1, &rwQuery, -1, &iQuery, -1)
+        }
+        if qInfo != 0 { return qInfo }
+        let lw = max(1, Int(wQuery.real))
+        let lrw = max(1, Int(rwQuery))
+        let liw = max(1, iQuery)
+        let work = UnsafeMutablePointer<Complex128>.allocate(capacity: lw)
+        defer { work.deallocate() }
+        let rwork = UnsafeMutablePointer<Float64>.allocate(capacity: lrw)
+        defer { rwork.deallocate() }
+        let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+        defer { iwork.deallocate() }
+        return hbevd(m, kd, ab.mutableRawPointer, max(1, ldAB), .U, computeVectors, w,
+                     z.mutableRawPointer, max(1, ldZ),
+                     work.mutableRawPointer, lw, rwork, lrw, iwork, liw)
     }
 
     @inlinable@_transparent

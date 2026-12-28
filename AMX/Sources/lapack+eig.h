@@ -164,6 +164,111 @@ __LAPACK_int const heev(__LAPACK_int const n,
            &info);
     return info ? info : work ? info : (__LAPACK_int)__real(size);
 }
+// MARK: SYEVD
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const syevd(__LAPACK_int const n,
+                         float32_t*__nullable const A, __LAPACK_int const ldA, uplo_t const uploA, bool const eigvA,
+                         float32_t*__nullable const w,
+                         float32_t*__nonnull const work, __LAPACK_int const lwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    ssyevd_(job + !eigvA, &uploA, &n, A, &ldA, w, work, &lwork, iwork, &liwork, &info);
+    return info;
+}
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const syevd(__LAPACK_int const n,
+                         float64_t*__nullable const A, __LAPACK_int const ldA, uplo_t const uploA, bool const eigvA,
+                         float64_t*__nullable const w,
+                         float64_t*__nonnull const work, __LAPACK_int const lwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    dsyevd_(job + !eigvA, &uploA, &n, A, &ldA, w, work, &lwork, iwork, &liwork, &info);
+    return info;
+}
+// MARK: HEEVD
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const heevd(__LAPACK_int const n,
+                         complex64_t*__nullable const A, __LAPACK_int const ldA, uplo_t const uploA, bool const eigvA,
+                         float32_t*__nullable const w,
+                         complex64_t*__nonnull const work, __LAPACK_int const lwork,
+                         float32_t*__nonnull const rwork, __LAPACK_int const lrwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    cheevd_(job + !eigvA, &uploA, &n, (__LAPACK_float_complex*)A, &ldA, w,
+            (__LAPACK_float_complex*)work, &lwork, rwork, &lrwork, iwork, &liwork, &info);
+    return info;
+}
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const heevd(__LAPACK_int const n,
+                         complex128_t*__nullable const A, __LAPACK_int const ldA, uplo_t const uploA, bool const eigvA,
+                         float64_t*__nullable const w,
+                         complex128_t*__nonnull const work, __LAPACK_int const lwork,
+                         float64_t*__nonnull const rwork, __LAPACK_int const lrwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    zheevd_(job + !eigvA, &uploA, &n, (__LAPACK_double_complex*)A, &ldA, w,
+            (__LAPACK_double_complex*)work, &lwork, rwork, &lrwork, iwork, &liwork, &info);
+    return info;
+}
+// MARK: SBEVD / HBEVD
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const sbevd(__LAPACK_int const n, __LAPACK_int const kd,
+                         float32_t*__nullable const AB, __LAPACK_int const ldAB, uplo_t const uploAB, bool const eigvZ,
+                         float32_t*__nullable const w,
+                         float32_t*__nullable const Z, __LAPACK_int const ldZ,
+                         float32_t*__nonnull const work, __LAPACK_int const lwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    ssbevd_(job + !eigvZ, &uploAB, &n, &kd, AB, &ldAB, w, Z, &ldZ, work, &lwork, iwork, &liwork, &info);
+    return info;
+}
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const sbevd(__LAPACK_int const n, __LAPACK_int const kd,
+                         float64_t*__nullable const AB, __LAPACK_int const ldAB, uplo_t const uploAB, bool const eigvZ,
+                         float64_t*__nullable const w,
+                         float64_t*__nullable const Z, __LAPACK_int const ldZ,
+                         float64_t*__nonnull const work, __LAPACK_int const lwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    dsbevd_(job + !eigvZ, &uploAB, &n, &kd, AB, &ldAB, w, Z, &ldZ, work, &lwork, iwork, &liwork, &info);
+    return info;
+}
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const hbevd(__LAPACK_int const n, __LAPACK_int const kd,
+                         complex64_t*__nullable const AB, __LAPACK_int const ldAB, uplo_t const uploAB, bool const eigvZ,
+                         float32_t*__nullable const w,
+                         complex64_t*__nullable const Z, __LAPACK_int const ldZ,
+                         complex64_t*__nonnull const work, __LAPACK_int const lwork,
+                         float32_t*__nonnull const rwork, __LAPACK_int const lrwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    chbevd_(job + !eigvZ, &uploAB, &n, &kd, (__LAPACK_float_complex*)AB, &ldAB, w,
+            (__LAPACK_float_complex*)Z, &ldZ,
+            (__LAPACK_float_complex*)work, &lwork, rwork, &lrwork, iwork, &liwork, &info);
+    return info;
+}
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const hbevd(__LAPACK_int const n, __LAPACK_int const kd,
+                         complex128_t*__nullable const AB, __LAPACK_int const ldAB, uplo_t const uploAB, bool const eigvZ,
+                         float64_t*__nullable const w,
+                         complex128_t*__nullable const Z, __LAPACK_int const ldZ,
+                         complex128_t*__nonnull const work, __LAPACK_int const lwork,
+                         float64_t*__nonnull const rwork, __LAPACK_int const lrwork,
+                         __LAPACK_int*__nonnull const iwork, __LAPACK_int const liwork) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    zhbevd_(job + !eigvZ, &uploAB, &n, &kd, (__LAPACK_double_complex*)AB, &ldAB, w,
+            (__LAPACK_double_complex*)Z, &ldZ,
+            (__LAPACK_double_complex*)work, &lwork, rwork, &lrwork, iwork, &liwork, &info);
+    return info;
+}
 // MARK: STEV
 __attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
 __LAPACK_int const stev(__LAPACK_int const n,

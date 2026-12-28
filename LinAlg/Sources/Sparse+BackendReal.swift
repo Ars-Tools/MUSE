@@ -10,6 +10,8 @@ import func BLAS.scal
 import func BLAS.gemm
 import enum BLAS.op_t
 import func LAPACK.syev
+import func LAPACK.syevd
+import func LAPACK.sbevd
 import Dense
 import Sparse
 
@@ -77,12 +79,52 @@ extension Float32: SparseSolverCompatibleElement {
     public static func denseHermitianEigen(m: Int,
                                            a: UnsafeMutablePointer<Float32>,
                                            ldA: Int,
-                                           w: UnsafeMutablePointer<Float32>) -> Int {
-        let query = syev(m, a, max(1, ldA), .U, true, w, nil, -1)
-        if query < 0 { return query }
-        return withUnsafeTemporaryAllocation(of: Float32.self, capacity: max(1, query)) { work in
-            syev(m, a, max(1, ldA), .U, true, w, work.baseAddress, work.count)
+                                           w: UnsafeMutablePointer<Float32>,
+                                           computeVectors: Bool) -> Int {
+        switch computeVectors {
+        case false:
+            let query = syev(m, a, max(1, ldA), .U, false, w, nil, -1)
+            if query < 0 { return query }
+            let lw = max(1, query)
+            let work = UnsafeMutablePointer<Float32>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            return syev(m, a, max(1, ldA), .U, false, w, work, lw)
+        case true:
+            var wQuery: Float32 = 0
+            var iQuery: Int = 0
+            let qInfo = syevd(m, a, max(1, ldA), .U, true, w, &wQuery, -1, &iQuery, -1)
+            if qInfo != 0 { return qInfo }
+            let lw = max(1, Int(wQuery))
+            let liw = max(1, iQuery)
+            let work = UnsafeMutablePointer<Float32>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+            defer { iwork.deallocate() }
+            return syevd(m, a, max(1, ldA), .U, true, w, work, lw, iwork, liw)
         }
+    }
+
+    @discardableResult
+    @inlinable@_transparent
+    public static func bandedHermitianEigen(m: Int,
+                                            kd: Int,
+                                            ab: UnsafeMutablePointer<Float32>,
+                                            ldAB: Int,
+                                            w: UnsafeMutablePointer<Float32>,
+                                            z: UnsafeMutablePointer<Float32>,
+                                            ldZ: Int,
+                                            computeVectors: Bool) -> Int {
+        var wQuery: Float32 = 0
+        var iQuery: Int = 0
+        let qInfo = sbevd(m, kd, ab, max(1, ldAB), .U, computeVectors, w, z, max(1, ldZ), &wQuery, -1, &iQuery, -1)
+        if qInfo != 0 { return qInfo }
+        let lw = max(1, Int(wQuery))
+        let liw = max(1, iQuery)
+        let work = UnsafeMutablePointer<Float32>.allocate(capacity: lw)
+        defer { work.deallocate() }
+        let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+        defer { iwork.deallocate() }
+        return sbevd(m, kd, ab, max(1, ldAB), .U, computeVectors, w, z, max(1, ldZ), work, lw, iwork, liw)
     }
 
     @inlinable@_transparent
@@ -326,12 +368,52 @@ extension Float64: SparseSolverCompatibleElement {
     public static func denseHermitianEigen(m: Int,
                                            a: UnsafeMutablePointer<Float64>,
                                            ldA: Int,
-                                           w: UnsafeMutablePointer<Float64>) -> Int {
-        let query = syev(m, a, max(1, ldA), .U, true, w, nil, -1)
-        if query < 0 { return query }
-        return withUnsafeTemporaryAllocation(of: Float64.self, capacity: max(1, query)) { work in
-            syev(m, a, max(1, ldA), .U, true, w, work.baseAddress, work.count)
+                                           w: UnsafeMutablePointer<Float64>,
+                                           computeVectors: Bool) -> Int {
+        switch computeVectors {
+        case false:
+            let query = syev(m, a, max(1, ldA), .U, false, w, nil, -1)
+            if query < 0 { return query }
+            let lw = max(1, query)
+            let work = UnsafeMutablePointer<Float64>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            return syev(m, a, max(1, ldA), .U, false, w, work, lw)
+        case true:
+            var wQuery: Float64 = 0
+            var iQuery: Int = 0
+            let qInfo = syevd(m, a, max(1, ldA), .U, true, w, &wQuery, -1, &iQuery, -1)
+            if qInfo != 0 { return qInfo }
+            let lw = max(1, Int(wQuery))
+            let liw = max(1, iQuery)
+            let work = UnsafeMutablePointer<Float64>.allocate(capacity: lw)
+            defer { work.deallocate() }
+            let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+            defer { iwork.deallocate() }
+            return syevd(m, a, max(1, ldA), .U, true, w, work, lw, iwork, liw)
         }
+    }
+
+    @discardableResult
+    @inlinable@_transparent
+    public static func bandedHermitianEigen(m: Int,
+                                            kd: Int,
+                                            ab: UnsafeMutablePointer<Float64>,
+                                            ldAB: Int,
+                                            w: UnsafeMutablePointer<Float64>,
+                                            z: UnsafeMutablePointer<Float64>,
+                                            ldZ: Int,
+                                            computeVectors: Bool) -> Int {
+        var wQuery: Float64 = 0
+        var iQuery: Int = 0
+        let qInfo = sbevd(m, kd, ab, max(1, ldAB), .U, computeVectors, w, z, max(1, ldZ), &wQuery, -1, &iQuery, -1)
+        if qInfo != 0 { return qInfo }
+        let lw = max(1, Int(wQuery))
+        let liw = max(1, iQuery)
+        let work = UnsafeMutablePointer<Float64>.allocate(capacity: lw)
+        defer { work.deallocate() }
+        let iwork = UnsafeMutablePointer<Int>.allocate(capacity: liw)
+        defer { iwork.deallocate() }
+        return sbevd(m, kd, ab, max(1, ldAB), .U, computeVectors, w, z, max(1, ldZ), work, lw, iwork, liw)
     }
 
     @inlinable@_transparent

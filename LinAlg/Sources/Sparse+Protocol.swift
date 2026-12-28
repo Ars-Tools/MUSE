@@ -77,7 +77,18 @@ where Element == Self, Magnitude: BinaryFloatingPoint & BLASElement & LAPACKElem
     @inlinable static func denseHermitianEigen(m: Int,
                                                a: UnsafeMutablePointer<Self>,
                                                ldA: Int,
-                                               w: UnsafeMutablePointer<Magnitude>) -> Int
+                                               w: UnsafeMutablePointer<Magnitude>,
+                                               computeVectors: Bool) -> Int
+
+    @discardableResult
+    @inlinable static func bandedHermitianEigen(m: Int,
+                                                kd: Int,
+                                                ab: UnsafeMutablePointer<Self>,
+                                                ldAB: Int,
+                                                w: UnsafeMutablePointer<Magnitude>,
+                                                z: UnsafeMutablePointer<Self>,
+                                                ldZ: Int,
+                                                computeVectors: Bool) -> Int
 
     @inlinable static func MultiplySymmetricMatrix(n: Int,
                                                    nrhs: Int,
@@ -145,6 +156,17 @@ where Element == Self, Magnitude: BinaryFloatingPoint & BLASElement & LAPACKElem
         maxSubspace: Optional<Int>,
         seed: UInt64
     ) throws -> SparseEigenResult<Self>
+}
+
+public extension SparseSolverCompatibleElement {
+    @discardableResult
+    @inlinable@_transparent
+    static func denseHermitianEigen(m: Int,
+                                    a: UnsafeMutablePointer<Self>,
+                                    ldA: Int,
+                                    w: UnsafeMutablePointer<Magnitude>) -> Int {
+        denseHermitianEigen(m: m, a: a, ldA: ldA, w: w, computeVectors: true)
+    }
 }
 
 public typealias SolverElement = SparseSolverCompatibleElement

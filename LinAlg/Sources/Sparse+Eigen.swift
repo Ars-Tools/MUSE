@@ -119,7 +119,7 @@ extension SparseSolver {
     }
 }
 
-// MARK: - Thick-Restarted Block Shift-Invert Lanczos (Krylov-Schur) + Direct (K, M) Rayleigh-Ritz Polish
+// MARK: - Block Krylov-Schur Shift-Invert Lanczos + Direct (K, M) Polish
 
 package func shiftInvertLanczosKernel<Element: SparseSolverCompatibleElement>(
     n: Int,
@@ -136,68 +136,99 @@ package func shiftInvertLanczosKernel<Element: SparseSolverCompatibleElement>(
 
     let kTarget = min(count, n)
     let userTol = tolerance ?? Element.defaultEigenTolerance
-    let convTol = min(userTol * Real(5e-2), Real.ulpOfOne.squareRoot())
+    let convTol = max(userTol * Real(0.05), Real.ulpOfOne * Real(16))
 
     // 1. Factorize A_eff = K - sigma_eff * M (retaining backingCSC inside Factorization for full lifetime safety)
-    let (factor, sigmaEff, isPositiveDefinite) = try factorizeShiftInvertOperator(
+    let (factor, sigmaEff, isPositiveDefinite, hadNullspaceShift) = try factorizeShiftInvertOperator(
         n: n, triuK: triuK, triuM: triuM, sigma: sigma
     )
 
-    let blockSize = min(4, min(n, max(2, kTarget)))
-    let defaultSubspace = min(n, max(3 * kTarget + 20, 44))
-    let mMax = min(n, max(kTarget + (kTarget < n ? blockSize : 0), maxSubspace ?? defaultSubspace))
-    let nKeepRestart = (mMax < n) ? min(mMax - blockSize, max(kTarget + blockSize, (3 * kTarget) / 2)) : kTarget
+    // Block width 6 when nullspace shift was triggered (capturing up to 6 rigid-body zero modes in 1 step),
+    // and block width 4 on strictly SPD operators (balancing supernodal multi-RHS SparseSolve + AMX GEMM + Krylov degree!)
+    let targetBlock = hadNullspaceShift ? 6 : 4
+    let blockSize = (n >= 32 && kTarget >= 4) ? targetBlock : min(4, min(n, max(2, kTarget)))
+    let checkStride = 4 * blockSize
+    let guardModes = 4
+
+    let rawDefault: Int = switch maxEigenvalue {
+    case .some:
+        min(n, max(kTarget + 4 * blockSize, 192))
+    case .none:
+        min(n, max(kTarget + 3 * blockSize, min(2 * kTarget + 32, 512)))
+    }
+    let defaultSubspace = min(n, max(rawDefault, 44))
+    let minRequiredSubspace = min(n, kTarget + (kTarget < n ? 2 * blockSize : 0))
+    let mMax = min(n, max(minRequiredSubspace, maxSubspace ?? defaultSubspace))
+    let nKeepRestart = (mMax < n) ? min(mMax - blockSize, max(kTarget + blockSize, (9 * kTarget) / 8)) : kTarget
     let hasMass = (triuM != nil)
 
-    // 2. Single flat workspace allocation for Element buffers (zero nested withUnsafeMutableBufferPointer pyramids)
-    let vLen = n * mMax
-    let mvLen = hasMass ? (n * mMax) : 0
-    let tvLen = n * mMax
-    let ritzPhiLen = n * nKeepRestart
-    let ritzTPhiLen = n * nKeepRestart
-    let ritzMVLen = hasMass ? (n * nKeepRestart) : 0
-    let uLen = n * max(blockSize, kTarget)
-    let wLen = n
-    let hProjLen = mMax * max(blockSize, nKeepRestart)
+    // 2. Compact user-space magazine allocations (< 8 MB per buffer on typical FEM meshes, zero `TV` matrix!)
+    let V = UnsafeMutablePointer<Element>.allocate(capacity: n * mMax)
+    defer { V.deallocate() }
+    let MV = hasMass ? UnsafeMutablePointer<Element>.allocate(capacity: n * mMax) : V
+    defer { if hasMass { MV.deallocate() } }
+
+    let blockScratchCols = (hasMass ? 2 : 1) * blockSize + 1
+    let blockScratchBuf = UnsafeMutablePointer<Element>.allocate(capacity: n * blockScratchCols)
+    defer { blockScratchBuf.deallocate() }
+    let U = blockScratchBuf
+    let MU = hasMass ? U.advanced(by: n * blockSize) : U
+    let wVec = U.advanced(by: n * (hasMass ? 2 * blockSize : blockSize))
+
+    // Small dense Rayleigh-Ritz workspace (only active columns 0..<mUsed touched, avoiding upfront page-faults)
+    let hProjLen = mMax * max(blockSize, 1)
+    let hCacheLen = mMax * mMax
     let hMatLen = mMax * mMax
-    let zKeepLen = mMax * nKeepRestart
-    let totalElem = vLen + mvLen + tvLen + ritzPhiLen + ritzTPhiLen + ritzMVLen + uLen + wLen + hProjLen + hMatLen + zKeepLen
+    let zKeepCols = max(kTarget, nKeepRestart)
+    let zKeepLen = mMax * max(zKeepCols, 1)
+    let rNextLen = blockSize * blockSize
+    let abLen = (2 * blockSize) * mMax
+    let totalSmallElem = hProjLen + hCacheLen + hMatLen + zKeepLen + rNextLen + abLen
+    let smallBuf = UnsafeMutablePointer<Element>.allocate(capacity: totalSmallElem)
+    defer { smallBuf.deallocate() }
 
-    let elemBuf = UnsafeMutablePointer<Element>.allocate(capacity: totalElem)
-    elemBuf.initialize(repeating: .zero, count: totalElem)
+    var sOff = 0
+    let hProj = smallBuf.advanced(by: sOff); sOff += hProjLen
+    let Hcache = smallBuf.advanced(by: sOff); sOff += hCacheLen
+    let Hmat = smallBuf.advanced(by: sOff); sOff += hMatLen
+    let zKeep = smallBuf.advanced(by: sOff); sOff += zKeepLen
+    let rNext = smallBuf.advanced(by: sOff); sOff += rNextLen
+    let abBuf = smallBuf.advanced(by: sOff); sOff += abLen
+    assert(sOff == totalSmallElem)
+
+    // Lazy 2-panel Ritz workspace `[rPhi, rWork]`, sized only to `convergedCols` (~78 instead of 320 when early-stopped!)
+    var ritzBufOpt: Optional<UnsafeMutablePointer<Element>> = .none
+    var ritzCapCols = 0
     defer {
-        elemBuf.deinitialize(count: totalElem)
-        elemBuf.deallocate()
+        if let ptr = ritzBufOpt {
+            ptr.deallocate()
+        }
+    }
+    func ensureRitzWorkspace(cols: Int) -> (UnsafeMutablePointer<Element>, UnsafeMutablePointer<Element>) {
+        if let ptr = ritzBufOpt, ritzCapCols >= cols {
+            return (ptr, ptr.advanced(by: n * ritzCapCols))
+        }
+        if let old = ritzBufOpt {
+            old.deallocate()
+        }
+        let allocCols = max(cols, 16)
+        let ptr = UnsafeMutablePointer<Element>.allocate(capacity: 2 * n * allocCols)
+        ritzBufOpt = .some(ptr)
+        ritzCapCols = allocCols
+        return (ptr, ptr.advanced(by: n * allocCols))
     }
 
-    var offset = 0
-    let V = elemBuf.advanced(by: offset); offset += vLen
-    let MV = hasMass ? elemBuf.advanced(by: offset) : V; offset += mvLen
-    let TV = elemBuf.advanced(by: offset); offset += tvLen
-    let ritzPhi = elemBuf.advanced(by: offset); offset += ritzPhiLen
-    let ritzTPhi = elemBuf.advanced(by: offset); offset += ritzTPhiLen
-    let ritzMV = hasMass ? elemBuf.advanced(by: offset) : ritzPhi; offset += ritzMVLen
-    let U = elemBuf.advanced(by: offset); offset += uLen
-    let wVec = elemBuf.advanced(by: offset); offset += wLen
-    let hProj = elemBuf.advanced(by: offset); offset += hProjLen
-    let Hmat = elemBuf.advanced(by: offset); offset += hMatLen
-    let zKeep = elemBuf.advanced(by: offset); offset += zKeepLen
-    assert(offset == totalElem)
-
-    let totalReal = mMax + kTarget
-    let realBuf = UnsafeMutablePointer<Real>.allocate(capacity: totalReal)
-    realBuf.initialize(repeating: .zero, count: totalReal)
-    defer {
-        realBuf.deinitialize(count: totalReal)
-        realBuf.deallocate()
-    }
+    let realBuf = UnsafeMutablePointer<Real>.allocate(capacity: 2 * mMax + blockSize)
+    defer { realBuf.deallocate() }
     let ritzVals = realBuf
     let polishedVals = realBuf.advanced(by: mMax)
+    let colPreNorms = realBuf.advanced(by: 2 * mMax)
 
     @inline(__always)
     func applyMassVector(_ src: UnsafePointer<Element>, _ dst: UnsafeMutablePointer<Element>) {
         switch triuM {
         case .some(let mCSC):
+            dst.initialize(repeating: .zero, count: n)
             Element.MultiplySymmetricVector(n: n,
                                             colStart: mCSC.colStart,
                                             rowIndex: mCSC.rowIndex,
@@ -206,7 +237,29 @@ package func shiftInvertLanczosKernel<Element: SparseSolverCompatibleElement>(
                                             x: src,
                                             y: dst)
         case .none:
-            Element.Copy(x: src, inc: 1, y: dst, inc: 1, length: n)
+            if UnsafeMutablePointer(mutating: src) != dst {
+                Element.Copy(x: src, inc: 1, y: dst, inc: 1, length: n)
+            }
+        }
+    }
+
+    @inline(__always)
+    func applyMassBlock(_ src: UnsafePointer<Element>, _ dst: UnsafeMutablePointer<Element>, cols: Int) {
+        switch triuM {
+        case .some(let mCSC):
+            dst.initialize(repeating: .zero, count: n * cols)
+            Element.MultiplySymmetricMatrix(n: n,
+                                            nrhs: cols,
+                                            colStart: mCSC.colStart,
+                                            rowIndex: mCSC.rowIndex,
+                                            valArray: mCSC.valArray,
+                                            triangle: .upper,
+                                            X: src, ldX: n,
+                                            Y: dst, ldY: n)
+        case .none:
+            if UnsafeMutablePointer(mutating: src) != dst {
+                Element.Copy(x: src, inc: 1, y: dst, inc: 1, length: n * cols)
+            }
         }
     }
 
@@ -218,64 +271,54 @@ package func shiftInvertLanczosKernel<Element: SparseSolverCompatibleElement>(
     }
 
     @inline(__always)
-    func cgs2Vector(_ vec: UnsafeMutablePointer<Element>, againstCols cols: Int) {
-        guard cols > 0 else { return }
+    func cgs2Vector(_ vec: UnsafeMutablePointer<Element>, againstVCols vCols: Int) {
+        guard vCols > 0 else { return }
         for _ in 0..<2 {
-            Element.GEMV(m: n, n: cols, α: 1, a: MV, ld: n, op: Element.blasConjTransposeOp, x: vec, inc: 1, β: 0, y: hProj, inc: 1)
-            Element.GEMV(m: n, n: cols, α: -1, a: V, ld: n, op: .N, x: hProj, inc: 1, β: 1, y: vec, inc: 1)
+            Element.GEMV(m: n, n: vCols, α: 1, a: MV, ld: n, op: Element.blasConjTransposeOp, x: vec, inc: 1, β: 0, y: hProj, inc: 1)
+            Element.GEMV(m: n, n: vCols, α: -1, a: V, ld: n, op: .N, x: hProj, inc: 1, β: 1, y: vec, inc: 1)
         }
     }
 
     var rng = seed != 0 ? seed : 0x9E3779B97F4A7C15
     var basisCursor = 0
 
-    func appendOrthonormalColumn(from candidate: UnsafeMutablePointer<Element>, preNorm: Real, at colIdx: Int) throws -> Bool {
-        cgs2Vector(candidate, againstCols: colIdx)
-        var nrm = mNorm(candidate, wVec)
-        if nrm < preNorm * Real(1e-3) && nrm > Real.leastNormalMagnitude {
-            Element.GEMV(m: n, n: colIdx, α: 1, a: MV, ld: n, op: Element.blasConjTransposeOp, x: candidate, inc: 1, β: 0, y: hProj, inc: 1)
-            Element.GEMV(m: n, n: colIdx, α: -1, a: V, ld: n, op: .N, x: hProj, inc: 1, β: 1, y: candidate, inc: 1)
-            nrm = mNorm(candidate, wVec)
-        }
-
-        let depTol = Real.ulpOfOne * Real(32) * max(preNorm, 1)
-        if nrm > depTol && nrm > Real.leastNormalMagnitude {
-            let inv = 1 / nrm
-            let dstV = V.advanced(by: colIdx * n)
-            Element.Copy(x: candidate, inc: 1, y: dstV, inc: 1, length: n)
-            Element.scaleReal(n: n, alpha: inv, x: dstV)
-            if hasMass {
-                let dstMV = MV.advanced(by: colIdx * n)
-                Element.Copy(x: wVec, inc: 1, y: dstMV, inc: 1, length: n)
-                Element.scaleReal(n: n, alpha: inv, x: dstMV)
-            }
-            return true
-        }
-
+    // Generates a random/canonical vector M-orthogonal to both V[:, 0..<vCols] and U[:, 0..<uCols],
+    // storing the normalized result into `(dstU, dstMU)`.
+    func replenishOrthonormalColumn(vCols: Int,
+                                    uCols: Int,
+                                    dstU: UnsafeMutablePointer<Element>,
+                                    dstMU: UnsafeMutablePointer<Element>) throws -> Bool {
         let maxTries = min(n + 8, 24)
         for attempt in 0..<maxTries {
             if attempt < 8 {
-                for i in 0..<n { candidate[i] = Element.randomUnit(state: &rng) }
+                for i in 0..<n { dstU[i] = Element.randomUnit(state: &rng) }
             } else {
-                Element.Zero(x: candidate, inc: 1, length: n)
-                candidate[basisCursor % n] = 1
+                Element.Zero(x: dstU, inc: 1, length: n)
+                dstU[basisCursor % n] = 1
                 basisCursor &+= 1
             }
-            let candInit = mNorm(candidate, wVec)
-            if colIdx == 0 && candInit <= Real.leastNormalMagnitude {
+            let candInit = mNorm(dstU, wVec)
+            if vCols == 0 && uCols == 0 && candInit <= Real.leastNormalMagnitude {
                 throw LinAlgError.singularMatrix(operation: "eigs(mass M is not positive-definite)", status: -1)
             }
-            cgs2Vector(candidate, againstCols: colIdx)
-            let rNorm = mNorm(candidate, wVec)
+            cgs2Vector(dstU, againstVCols: vCols)
+            if uCols > 0 {
+                for _ in 0..<2 {
+                    for p in 0..<uCols {
+                        let up = U.advanced(by: p * n)
+                        let mup = hasMass ? MU.advanced(by: p * n) : up
+                        let c = Element.hermitianInner(n: n, x: mup, y: dstU)
+                        Element.AXPY(n: n, alpha: Element.zero - c, x: up, y: dstU)
+                    }
+                }
+            }
+            let rNorm = mNorm(dstU, wVec)
             if rNorm > candInit * Real(1e-3) && rNorm > Real.leastNormalMagnitude {
                 let inv = 1 / rNorm
-                let dstV = V.advanced(by: colIdx * n)
-                Element.Copy(x: candidate, inc: 1, y: dstV, inc: 1, length: n)
-                Element.scaleReal(n: n, alpha: inv, x: dstV)
+                Element.scaleReal(n: n, alpha: inv, x: dstU)
                 if hasMass {
-                    let dstMV = MV.advanced(by: colIdx * n)
-                    Element.Copy(x: wVec, inc: 1, y: dstMV, inc: 1, length: n)
-                    Element.scaleReal(n: n, alpha: inv, x: dstMV)
+                    Element.Copy(x: wVec, inc: 1, y: dstMU, inc: 1, length: n)
+                    Element.scaleReal(n: n, alpha: inv, x: dstMU)
                 }
                 return true
             }
@@ -283,246 +326,536 @@ package func shiftInvertLanczosKernel<Element: SparseSolverCompatibleElement>(
         return false
     }
 
-    // 3. Initial starting block V[:, 0..<b0]
+    // 3. Initial starting block V[:, 0..<b0] using a single batched M-multiply
     let b0 = min(blockSize, mMax)
-    var mUsed = 0
     for c in 0..<b0 {
         let uCol = U.advanced(by: c * n)
         for i in 0..<n { uCol[i] = Element.randomUnit(state: &rng) }
-        let pNorm = mNorm(uCol, wVec)
-        let ok = try appendOrthonormalColumn(from: uCol, preNorm: pNorm, at: mUsed)
-        if ok { mUsed &+= 1 }
+    }
+    applyMassBlock(U, MU, cols: b0)
+    var mUsed = 0
+    for c in 0..<b0 {
+        let uCol = U.advanced(by: c * n)
+        let muCol = hasMass ? MU.advanced(by: c * n) : uCol
+        for _ in 0..<2 {
+            for p in 0..<mUsed {
+                let vp = V.advanced(by: p * n)
+                let mvp = MV.advanced(by: p * n)
+                let negC = Element.zero - Element.hermitianInner(n: n, x: mvp, y: uCol)
+                Element.AXPY(n: n, alpha: negC, x: vp, y: uCol)
+                if hasMass {
+                    Element.AXPY(n: n, alpha: negC, x: mvp, y: muCol)
+                }
+            }
+        }
+        let inner = Element.realPart(Element.hermitianInner(n: n, x: uCol, y: muCol))
+        let nrm = inner > .zero ? inner.squareRoot() : .zero
+        if mUsed == 0 && nrm <= Real.leastNormalMagnitude {
+            throw LinAlgError.singularMatrix(operation: "eigs(mass M is not positive-definite)", status: -1)
+        }
+        let dstV = V.advanced(by: mUsed * n)
+        let dstMV = MV.advanced(by: mUsed * n)
+        if nrm > Real.ulpOfOne * Real(128) && nrm > Real.leastNormalMagnitude {
+            let inv = 1 / nrm
+            Element.Copy(x: uCol, inc: 1, y: dstV, inc: 1, length: n)
+            Element.scaleReal(n: n, alpha: inv, x: dstV)
+            if hasMass {
+                Element.Copy(x: muCol, inc: 1, y: dstMV, inc: 1, length: n)
+                Element.scaleReal(n: n, alpha: inv, x: dstMV)
+            }
+            mUsed &+= 1
+        } else if try replenishOrthonormalColumn(vCols: mUsed, uCols: 0, dstU: dstV, dstMU: dstMV) {
+            mUsed &+= 1
+        }
     }
     guard mUsed > 0 else {
         throw LinAlgError.singularMatrix(operation: "eigs(failed to initialize starting block)", status: -1)
     }
 
-    // 4. Thick-Restarted Block Krylov-Schur Loop
-    let maxRestarts = 20
-    var curStart = 0
-    var tvComputedUpTo = 0
-    var totalMatVecs = 0
-    var convergedCols = 0
+    let half = Element.fromReal(Real(1) / Real(2))
 
-    for restart in 0..<maxRestarts {
-        while curStart < mUsed {
-            let curCols = mUsed - curStart
-            withExtendedLifetime(factor) {
-                Element.Solve(factorization: factor.rawValue,
-                              m: n, n: n, nrhs: curCols,
-                              Y: MV.advanced(by: curStart * n), ldY: n, opY: .N,
-                              X: TV.advanced(by: curStart * n), ldX: n, opX: .N)
+    func solveRayleighRitz(mDim: Int, isBanded: Bool, computeVectors: Bool) throws {
+        let bandKD = 2 * blockSize - 1
+        if isBanded && mDim > bandKD + 1 {
+            let ldAB = bandKD + 1
+            for c in 0..<mDim {
+                let rMin = max(0, c - bandKD)
+                let dstCol = abBuf.advanced(by: c * ldAB)
+                if c < bandKD {
+                    Element.Zero(x: dstCol, inc: 1, length: bandKD - c)
+                }
+                Element.Copy(x: Hcache.advanced(by: c * mMax + rMin),
+                             inc: 1,
+                             y: dstCol.advanced(by: bandKD + rMin - c),
+                             inc: 1,
+                             length: c - rMin + 1)
             }
-            tvComputedUpTo = mUsed
-            totalMatVecs &+= curCols
-
-            if mUsed >= mMax {
-                break
+            let info = Element.bandedHermitianEigen(m: mDim, kd: bandKD,
+                                                    ab: abBuf, ldAB: ldAB,
+                                                    w: ritzVals,
+                                                    z: Hmat, ldZ: mMax,
+                                                    computeVectors: computeVectors)
+            guard info == 0 else {
+                throw LinAlgError.convergenceFailed(operation: "eigs(RayleighRitz sbevd/hbevd)", iterations: mDim)
             }
-
-            let nextCap = min(curCols, mMax - mUsed)
-            Element.Copy(x: TV.advanced(by: curStart * n), inc: 1, y: U, inc: 1, length: n * nextCap)
-
-            var colPreNorms = Array<Real>(repeating: 1, count: nextCap)
-            for q in 0..<nextCap {
-                colPreNorms[q] = mNorm(U.advanced(by: q * n), wVec)
-            }
-
-            // BLAS-3 Block CGS2 projection against V[:, 0..<mUsed]
-            Element.GEMM(m: mUsed, n: nextCap, k: n,
-                         α: 1, a: MV, ld: n, op: Element.blasConjTransposeOp,
-                         b: U, ld: n, op: .N,
-                         β: 0, c: hProj, ld: mMax)
-            Element.GEMM(m: n, n: nextCap, k: mUsed,
-                         α: -1, a: V, ld: n, op: .N,
-                         b: hProj, ld: mMax, op: .N,
-                         β: 1, c: U, ld: n)
-
-            let prevEnd = mUsed
-            for q in 0..<nextCap {
-                if mUsed >= mMax { break }
-                let uCol = U.advanced(by: q * n)
-                let ok = try appendOrthonormalColumn(from: uCol, preNorm: colPreNorms[q], at: mUsed)
-                if !ok { break }
-                mUsed &+= 1
-            }
-            curStart = prevEnd
+            return
         }
-
-        if tvComputedUpTo < mUsed {
-            let remCols = mUsed - tvComputedUpTo
-            withExtendedLifetime(factor) {
-                Element.Solve(factorization: factor.rawValue,
-                              m: n, n: n, nrhs: remCols,
-                              Y: MV.advanced(by: tvComputedUpTo * n), ldY: n, opY: .N,
-                              X: TV.advanced(by: tvComputedUpTo * n), ldX: n, opX: .N)
-            }
-            tvComputedUpTo = mUsed
-            totalMatVecs &+= remCols
+        for c in 0..<mDim {
+            Element.Copy(x: Hcache.advanced(by: c * mMax),
+                         inc: 1,
+                         y: Hmat.advanced(by: c * mMax),
+                         inc: 1,
+                         length: c + 1)
         }
-
-        // Solve projected Hermitian eigenproblem H = (MV)^H * (TV) of size mUsed x mUsed
-        Element.GEMM(m: mUsed, n: mUsed, k: n,
-                     α: 1,
-                     a: MV, ld: n, op: Element.blasConjTransposeOp,
-                     b: TV, ld: n, op: .N,
-                     β: 0,
-                     c: Hmat, ld: mMax)
-        let half = Element.fromReal(Real(1) / Real(2))
-        for c in 0..<mUsed {
-            for r in 0...c {
-                let avg = half * (Hmat[c * mMax + r] + Element.conjugate(Hmat[r * mMax + c]))
-                Hmat[c * mMax + r] = (r == c) ? Element.fromReal(Element.realPart(avg)) : avg
-                Hmat[r * mMax + c] = Element.conjugate(Hmat[c * mMax + r])
-            }
-        }
-        let info = Element.denseHermitianEigen(m: mUsed, a: Hmat, ldA: mMax, w: ritzVals)
+        let info = Element.denseHermitianEigen(m: mDim, a: Hmat, ldA: mMax, w: ritzVals, computeVectors: computeVectors)
         guard info == 0 else {
-            throw LinAlgError.convergenceFailed(operation: "eigs(RayleighRitz syev/heev)", iterations: totalMatVecs)
+            throw LinAlgError.convergenceFailed(operation: "eigs(RayleighRitz syev/heev)", iterations: mDim)
         }
+    }
 
-        // Order Ritz indices by wantedness: descending theta for SPD Cholesky, descending |theta| for indefinite LDLT
-        let keepNow = min(mUsed, (mUsed == n) ? kTarget : nKeepRestart)
-        var wantedIndices = Array<Int>()
-        wantedIndices.reserveCapacity(keepNow)
+    func selectWantedRitzIndices(mDim: Int, maxCount: Int) -> Array<Int> {
+        var wanted = Array<Int>()
+        wanted.reserveCapacity(min(mDim, maxCount))
         switch isPositiveDefinite {
         case true:
-            var idx = mUsed - 1
-            while idx >= 0 && wantedIndices.count < keepNow {
+            var idx = mDim - 1
+            while idx >= 0 && wanted.count < maxCount {
                 if ritzVals[idx] > Real.leastNormalMagnitude {
-                    wantedIndices.append(idx)
+                    wanted.append(idx)
                 }
                 idx &-= 1
             }
         case false:
             var cands: Array<(Real, Int)> = []
-            cands.reserveCapacity(mUsed)
-            for idx in 0..<mUsed {
+            cands.reserveCapacity(mDim)
+            for idx in 0..<mDim {
                 let th = abs(ritzVals[idx])
                 if th > Real.leastNormalMagnitude {
                     cands.append((th, idx))
                 }
             }
             cands.sort { $0.0 > $1.0 }
-            for (_, idx) in cands.prefix(keepNow) {
-                wantedIndices.append(idx)
+            for (_, idx) in cands.prefix(maxCount) {
+                wanted.append(idx)
             }
         }
-
-        let actualKeep = wantedIndices.count
-        guard actualKeep > 0 else {
-            return SparseEigenResult<Element>(values: [],
-                                              vectors: .init(rows: n, cols: 0, ldr: 1, ldc: n, store: []),
-                                              iterations: totalMatVecs)
-        }
-
-        for (colOut, ritzIdx) in wantedIndices.enumerated() {
-            Element.Copy(x: Hmat.advanced(by: ritzIdx * mMax),
-                         inc: 1,
-                         y: zKeep.advanced(by: colOut * mUsed),
-                         inc: 1,
-                         length: mUsed)
-        }
-
-        // Form Ritz vectors ritzPhi = V * zKeep and operator images ritzTPhi = TV * zKeep via BLAS-3 GEMM
-        Element.GEMM(m: n, n: actualKeep, k: mUsed,
-                     α: 1, a: V, ld: n, op: .N,
-                     b: zKeep, ld: mUsed, op: .N,
-                     β: 0, c: ritzPhi, ld: n)
-        Element.GEMM(m: n, n: actualKeep, k: mUsed,
-                     α: 1, a: TV, ld: n, op: .N,
-                     b: zKeep, ld: mUsed, op: .N,
-                     β: 0, c: ritzTPhi, ld: n)
-
-        let checkCount = min(kTarget, actualKeep)
-        if mUsed == n {
-            convergedCols = checkCount
-            break
-        }
-
-        // Measure exact shift-invert residual r_i = (T * Phi_i) - theta_i * Phi_i for each wanted Ritz pair
-        var allConverged = (checkCount == kTarget)
-        var unconvergedOrder: Array<(Real, Int)> = []
-        unconvergedOrder.reserveCapacity(actualKeep)
-
-        for i in 0..<actualKeep {
-            let theta = ritzVals[wantedIndices[i]]
-            let phiCol = ritzPhi.advanced(by: i * n)
-            let tPhiCol = ritzTPhi.advanced(by: i * n)
-            Element.Copy(x: tPhiCol, inc: 1, y: wVec, inc: 1, length: n)
-            Element.AXPY(n: n, alpha: Element.fromReal(-theta), x: phiCol, y: wVec)
-            let resNorm = Element.Norm(n: n, x: wVec, inc: 1)
-            let relRes = resNorm / max(abs(theta), Real.leastNormalMagnitude)
-            if i < checkCount && relRes > convTol {
-                var aboveCutoff = false
-                if isPositiveDefinite, let maxEig = maxEigenvalue, i > 0 {
-                    let lamEst = sigmaEff + (1 / theta)
-                    if lamEst > maxEig {
-                        aboveCutoff = true
-                    }
-                }
-                if !aboveCutoff {
-                    allConverged = false
-                }
-            }
-            unconvergedOrder.append((relRes, i))
-        }
-
-        if allConverged || restart + 1 == maxRestarts {
-            convergedCols = checkCount
-            break
-        }
-
-        // Thick Restart: compress V, TV, MV to the `actualKeep` kept Ritz vectors without any extra SparseSolve!
-        if hasMass {
-            Element.GEMM(m: n, n: actualKeep, k: mUsed,
-                         α: 1, a: MV, ld: n, op: .N,
-                         b: zKeep, ld: mUsed, op: .N,
-                         β: 0, c: ritzMV, ld: n)
-            Element.Copy(x: ritzMV, inc: 1, y: MV, inc: 1, length: n * actualKeep)
-        }
-        Element.Copy(x: ritzPhi, inc: 1, y: V, inc: 1, length: n * actualKeep)
-        Element.Copy(x: ritzTPhi, inc: 1, y: TV, inc: 1, length: n * actualKeep)
-
-        // Seed expansion block from the residuals of the least-converged Ritz vectors
-        unconvergedOrder.sort { $0.0 > $1.0 }
-        let seedCols = min(blockSize, mMax - actualKeep)
-        var newUsed = actualKeep
-        for s in 0..<seedCols {
-            let uCol = U.advanced(by: s * n)
-            if s < unconvergedOrder.count {
-                let idx = unconvergedOrder[s].1
-                let theta = ritzVals[wantedIndices[idx]]
-                Element.Copy(x: ritzTPhi.advanced(by: idx * n), inc: 1, y: uCol, inc: 1, length: n)
-                Element.AXPY(n: n, alpha: Element.fromReal(-theta), x: ritzPhi.advanced(by: idx * n), y: uCol)
-            } else {
-                for r in 0..<n { uCol[r] = Element.randomUnit(state: &rng) }
-            }
-            let pNorm = mNorm(uCol, wVec)
-            let ok = try appendOrthonormalColumn(from: uCol, preNorm: pNorm, at: newUsed)
-            if ok { newUsed &+= 1 }
-        }
-        mUsed = newUsed
-        curStart = actualKeep
-        tvComputedUpTo = actualKeep
+        return wanted
     }
 
-    guard convergedCols > 0 else {
+    // Exact O(b^2) scale-invariant M-norm Krylov-Schur residual: ||T φ_i - θ_i φ_i||_M = ||R_next * z_i[curStart..<mUsed]||_2
+    @inline(__always)
+    func ritzRelativeResidual(ritzIdx: Int, curStart: Int, curCols: Int, bNew: Int, thetaMax: Real) -> Real {
+        if bNew == 0 { return .zero }
+        let theta = abs(ritzVals[ritzIdx])
+        let zBottom = Hmat.advanced(by: ritzIdx * mMax + curStart)
+        var resSq: Real = .zero
+        for p in 0..<bNew {
+            var acc: Element = .zero
+            for q in 0..<curCols {
+                acc += rNext[q * blockSize + p] * zBottom[q]
+            }
+            let mag = acc.magnitude
+            resSq += mag * mag
+        }
+        let denom = max(theta, thetaMax * Real.ulpOfOne)
+        return resSq.squareRoot() / denom
+    }
+
+    // 4. Exact Block Krylov-Schur Loop with Zero-GEMM Subspace Residual Checks & Early Cutoff Stopping
+    let maxRestarts = 20
+    var curStart = 0
+    var totalMatVecs = 0
+    var convergedCols = 0
+    var finalPhiPtr: Optional<UnsafeMutablePointer<Element>> = .none
+    var prevBelowRecorded = 0
+    let settleGate = max(convTol * Real(10), Real.ulpOfOne * Real(32))
+    var nextPeriodicCheckAt = (maxEigenvalue != nil && isPositiveDefinite)
+        ? min(mMax, max(48, 2 * checkStride))
+        : mMax
+
+    outerRestartLoop: for restart in 0..<maxRestarts {
+        while true {
+            let curCols = mUsed - curStart
+            guard curCols > 0 else { break }
+
+            // 4a. Batched multi-RHS supernodal SparseSolve: U[:, 0..<curCols] = A_eff^{-1} * MV[:, curStart..<mUsed]
+            U.initialize(repeating: .zero, count: n * curCols)
+            withExtendedLifetime(factor) {
+                Element.Solve(factorization: factor.rawValue,
+                              m: n, n: n, nrhs: curCols,
+                              Y: MV.advanced(by: curStart * n), ldY: n, opY: .N,
+                              X: U, ldX: n, opX: .N)
+            }
+            totalMatVecs &+= curCols
+
+            for q in 0..<curCols {
+                colPreNorms[q] = Element.Norm(n: n, x: U.advanced(by: q * n), inc: 1)
+            }
+
+            // 4b. Two-pass BLAS-3 Block CGS2 against V[:, 0..<mUsed], populating Hcache[:, curStart..<mUsed] for FREE!
+            let hCur = Hcache.advanced(by: curStart * mMax)
+            Element.GEMM(m: mUsed, n: curCols, k: n,
+                         α: 1, a: MV, ld: n, op: Element.blasConjTransposeOp,
+                         b: U, ld: n, op: .N,
+                         β: 0, c: hCur, ld: mMax)
+            Element.GEMM(m: n, n: curCols, k: mUsed,
+                         α: -1, a: V, ld: n, op: .N,
+                         b: hCur, ld: mMax, op: .N,
+                         β: 1, c: U, ld: n)
+
+            Element.GEMM(m: mUsed, n: curCols, k: n,
+                         α: 1, a: MV, ld: n, op: Element.blasConjTransposeOp,
+                         b: U, ld: n, op: .N,
+                         β: 0, c: hProj, ld: mMax)
+            Element.GEMM(m: n, n: curCols, k: mUsed,
+                         α: -1, a: V, ld: n, op: .N,
+                         b: hProj, ld: mMax, op: .N,
+                         β: 1, c: U, ld: n)
+
+            for q in 0..<curCols {
+                Element.AXPY(n: mUsed,
+                             alpha: 1,
+                             x: hProj.advanced(by: q * mMax),
+                             y: hCur.advanced(by: q * mMax))
+            }
+            for q in 0..<curCols {
+                let c = curStart + q
+                for p in 0...q {
+                    let r = curStart + p
+                    let avg = half * (Hcache[c * mMax + r] + Element.conjugate(Hcache[r * mMax + c]))
+                    Hcache[c * mMax + r] = (r == c) ? Element.fromReal(Element.realPart(avg)) : avg
+                }
+            }
+
+            // 4c. Batched M-multiply + intra-block M-QR: W_perp = U[:, 0..<bNew] * R_next[0..<bNew, 0..<curCols]
+            Element.Zero(x: rNext, inc: 1, length: rNextLen)
+            var bNew = 0
+            if mUsed < n {
+                applyMassBlock(U, MU, cols: curCols)
+                let maxNew = min(curCols, n - mUsed)
+                for q in 0..<curCols {
+                    let uSrc = U.advanced(by: q * n)
+                    let muSrc = hasMass ? MU.advanced(by: q * n) : uSrc
+                    if bNew > 0 {
+                        for _ in 0..<2 {
+                            for p in 0..<bNew {
+                                let up = U.advanced(by: p * n)
+                                let mup = hasMass ? MU.advanced(by: p * n) : up
+                                let coeff = Element.hermitianInner(n: n, x: mup, y: uSrc)
+                                rNext[q * blockSize + p] += coeff
+                                let negCoeff = Element.zero - coeff
+                                Element.AXPY(n: n, alpha: negCoeff, x: up, y: uSrc)
+                                if hasMass {
+                                    Element.AXPY(n: n, alpha: negCoeff, x: mup, y: muSrc)
+                                }
+                            }
+                        }
+                    }
+                    if bNew >= maxNew {
+                        continue
+                    }
+
+                    let inner = Element.realPart(Element.hermitianInner(n: n, x: uSrc, y: muSrc))
+                    var nrm = inner > .zero ? inner.squareRoot() : .zero
+                    let depTol = Real.ulpOfOne * Real(64) * max(colPreNorms[q], 1)
+                    let uDst = U.advanced(by: bNew * n)
+                    let muDst = hasMass ? MU.advanced(by: bNew * n) : uDst
+
+                    if nrm >= colPreNorms[q] * Real(1e-4) && nrm > depTol && nrm > Real.leastNormalMagnitude {
+                        rNext[q * blockSize + bNew] = Element.fromReal(nrm)
+                        let inv = 1 / nrm
+                        if bNew != q {
+                            Element.Copy(x: uSrc, inc: 1, y: uDst, inc: 1, length: n)
+                            if hasMass { Element.Copy(x: muSrc, inc: 1, y: muDst, inc: 1, length: n) }
+                        }
+                        Element.scaleReal(n: n, alpha: inv, x: uDst)
+                        if hasMass { Element.scaleReal(n: n, alpha: inv, x: muDst) }
+                        bNew &+= 1
+                    } else {
+                        if nrm > depTol && nrm > Real.leastNormalMagnitude {
+                            cgs2Vector(uSrc, againstVCols: mUsed)
+                            for p in 0..<bNew {
+                                let up = U.advanced(by: p * n)
+                                let mup = hasMass ? MU.advanced(by: p * n) : up
+                                let coeff = Element.hermitianInner(n: n, x: mup, y: uSrc)
+                                rNext[q * blockSize + p] += coeff
+                                Element.AXPY(n: n, alpha: Element.zero - coeff, x: up, y: uSrc)
+                            }
+                            nrm = mNorm(uSrc, wVec)
+                        }
+                        if nrm > depTol && nrm > Real.leastNormalMagnitude {
+                            rNext[q * blockSize + bNew] = Element.fromReal(nrm)
+                            let inv = 1 / nrm
+                            if bNew != q {
+                                Element.Copy(x: uSrc, inc: 1, y: uDst, inc: 1, length: n)
+                            }
+                            Element.scaleReal(n: n, alpha: inv, x: uDst)
+                            if hasMass {
+                                Element.Copy(x: wVec, inc: 1, y: muDst, inc: 1, length: n)
+                                Element.scaleReal(n: n, alpha: inv, x: muDst)
+                            }
+                            bNew &+= 1
+                        } else if try replenishOrthonormalColumn(vCols: mUsed, uCols: bNew, dstU: uDst, dstMU: muDst) {
+                            rNext[q * blockSize + bNew] = .zero
+                            bNew &+= 1
+                        }
+                    }
+                }
+            }
+
+            let atSubspaceLimit = (mUsed == n) || (bNew == 0) || (mUsed + bNew > mMax)
+
+            // 4d. Two-stage Zero-GEMM periodic `maxEigenvalue` early-stopping check:
+            //     Stage 1 computes eigenvalues ONLY (`computeVectors: false`, ~0.08 ms);
+            //     Stage 2 runs Divide-and-Conquer `sbevd`/`syevd` (`computeVectors: true`) ONLY once eigenvalues settle!
+            if !atSubspaceLimit, let maxEig = maxEigenvalue, isPositiveDefinite, mUsed >= nextPeriodicCheckAt {
+                try solveRayleighRitz(mDim: mUsed, isBanded: restart == 0, computeVectors: false)
+                let wanted = selectWantedRitzIndices(mDim: mUsed, maxCount: kTarget)
+                var belowCount = 0
+                for rIdx in wanted {
+                    if sigmaEff + (1 / ritzVals[rIdx]) <= maxEig {
+                        belowCount &+= 1
+                    } else {
+                        break
+                    }
+                }
+                if belowCount == wanted.count {
+                    nextPeriodicCheckAt = min(mMax, mUsed + max(checkStride, mUsed / 2))
+                } else {
+                    let minConvSubspace = 2 * belowCount + 4 * blockSize
+                    if mUsed < minConvSubspace {
+                        nextPeriodicCheckAt = min(mMax, max(mUsed + checkStride, minConvSubspace))
+                    } else {
+                        nextPeriodicCheckAt = min(mMax, mUsed + checkStride)
+                    }
+                }
+                if belowCount < kTarget && belowCount + 2 <= wanted.count {
+                    var roughSettled = (prevBelowRecorded == belowCount)
+                    if roughSettled && belowCount > 0 {
+                        for checkIdx in [belowCount - 1, belowCount / 2] {
+                            let thCur = ritzVals[wanted[checkIdx]]
+                            if abs(thCur - polishedVals[checkIdx]) > settleGate * abs(thCur) {
+                                roughSettled = false
+                                break
+                            }
+                        }
+                    }
+                    for i in 0..<belowCount {
+                        polishedVals[i] = ritzVals[wanted[i]]
+                    }
+                    prevBelowRecorded = belowCount
+
+                    if roughSettled {
+                        try solveRayleighRitz(mDim: mUsed, isBanded: restart == 0, computeVectors: true)
+                        let effCheck = min(wanted.count, min(kTarget, belowCount + guardModes))
+                        let thetaMax = abs(ritzVals[wanted[0]])
+                        var belowAllConverged = true
+                        var convergedAboveGuards = 0
+                        for i in 0..<effCheck {
+                            let rIdx = wanted[i]
+                            let lamEst = sigmaEff + (1 / ritzVals[rIdx])
+                            let relRes = ritzRelativeResidual(ritzIdx: rIdx,
+                                                              curStart: curStart,
+                                                              curCols: curCols,
+                                                              bNew: bNew,
+                                                              thetaMax: thetaMax)
+                            if lamEst <= maxEig {
+                                if relRes > convTol {
+                                    belowAllConverged = false
+                                    break
+                                }
+                            } else if relRes <= Real(1e-3) {
+                                convergedAboveGuards &+= 1
+                            }
+                        }
+                        if belowAllConverged && convergedAboveGuards >= 2 {
+                            for (colOut, ritzIdx) in wanted.prefix(effCheck).enumerated() {
+                                Element.Copy(x: Hmat.advanced(by: ritzIdx * mMax),
+                                             inc: 1,
+                                             y: zKeep.advanced(by: colOut * mUsed),
+                                             inc: 1,
+                                             length: mUsed)
+                            }
+                            let (rPhi, _) = ensureRitzWorkspace(cols: effCheck)
+                            Element.GEMM(m: n, n: effCheck, k: mUsed,
+                                         α: 1, a: V, ld: n, op: .N,
+                                         b: zKeep, ld: mUsed, op: .N,
+                                         β: 0, c: rPhi, ld: n)
+                            convergedCols = effCheck
+                            finalPhiPtr = .some(rPhi)
+                            break outerRestartLoop
+                        }
+                    }
+                }
+            }
+
+            // 4e. Append next block if subspace has room; otherwise run end-of-pass convergence / Thick Restart
+            if !atSubspaceLimit {
+                Element.Copy(x: U, inc: 1, y: V.advanced(by: mUsed * n), inc: 1, length: n * bNew)
+                if hasMass {
+                    Element.Copy(x: MU, inc: 1, y: MV.advanced(by: mUsed * n), inc: 1, length: n * bNew)
+                }
+                curStart = mUsed
+                mUsed &+= bNew
+                continue
+            }
+
+            // End of subspace pass (`mUsed == n` or `mUsed + bNew > mMax`)
+            try solveRayleighRitz(mDim: mUsed, isBanded: restart == 0, computeVectors: true)
+
+            var targetForPass = kTarget
+            if let maxEig = maxEigenvalue, isPositiveDefinite {
+                let allWanted = selectWantedRitzIndices(mDim: mUsed, maxCount: kTarget)
+                var below = 0
+                for rIdx in allWanted {
+                    if sigmaEff + (1 / ritzVals[rIdx]) <= maxEig {
+                        below &+= 1
+                    } else {
+                        break
+                    }
+                }
+                if below < kTarget && below + guardModes <= allWanted.count {
+                    targetForPass = below + guardModes
+                }
+            }
+
+            let maxKeepCap = max(1, mMax - max(bNew, 1))
+            let desiredKeep = (mUsed == n)
+                ? targetForPass
+                : min(maxKeepCap, max(targetForPass, min(nKeepRestart, targetForPass + 2 * blockSize)))
+            let keepNow = min(mUsed, desiredKeep)
+            let wantedIndices = selectWantedRitzIndices(mDim: mUsed, maxCount: keepNow)
+            let actualKeep = wantedIndices.count
+            guard actualKeep > 0 else {
+                return SparseEigenResult<Element>(values: [],
+                                                  vectors: .init(rows: n, cols: 0, ldr: 1, ldc: n, store: []),
+                                                  iterations: totalMatVecs)
+            }
+
+            let checkCount = min(targetForPass, actualKeep)
+            var allConverged = (mUsed == n) || (checkCount == targetForPass)
+            if mUsed < n && allConverged {
+                let thetaMax = abs(ritzVals[wantedIndices[0]])
+                for i in 0..<checkCount {
+                    let rIdx = wantedIndices[i]
+                    let relRes = ritzRelativeResidual(ritzIdx: rIdx,
+                                                      curStart: curStart,
+                                                      curCols: curCols,
+                                                      bNew: bNew,
+                                                      thetaMax: thetaMax)
+                    if relRes > convTol {
+                        var aboveCutoff = false
+                        if isPositiveDefinite, let maxEig = maxEigenvalue, i > 0 {
+                            if sigmaEff + (1 / ritzVals[rIdx]) > maxEig {
+                                aboveCutoff = true
+                            }
+                        }
+                        if !aboveCutoff {
+                            allConverged = false
+                            break
+                        }
+                    }
+                }
+            }
+
+            if allConverged || restart + 1 == maxRestarts {
+                for (colOut, ritzIdx) in wantedIndices.prefix(checkCount).enumerated() {
+                    Element.Copy(x: Hmat.advanced(by: ritzIdx * mMax),
+                                 inc: 1,
+                                 y: zKeep.advanced(by: colOut * mUsed),
+                                 inc: 1,
+                                 length: mUsed)
+                }
+                let (rPhi, _) = ensureRitzWorkspace(cols: checkCount)
+                Element.GEMM(m: n, n: checkCount, k: mUsed,
+                             α: 1, a: V, ld: n, op: .N,
+                             b: zKeep, ld: mUsed, op: .N,
+                             β: 0, c: rPhi, ld: n)
+                convergedCols = checkCount
+                finalPhiPtr = .some(rPhi)
+                break outerRestartLoop
+            }
+
+            // 4f. Exact Block Krylov-Schur Thick Restart: V_new = [Φ_keep, U[:, 0..<bNew]]
+            for (colOut, ritzIdx) in wantedIndices.enumerated() {
+                Element.Copy(x: Hmat.advanced(by: ritzIdx * mMax),
+                             inc: 1,
+                             y: zKeep.advanced(by: colOut * mUsed),
+                             inc: 1,
+                             length: mUsed)
+            }
+            let (ritzPhi, ritzMV) = ensureRitzWorkspace(cols: actualKeep)
+            Element.GEMM(m: n, n: actualKeep, k: mUsed,
+                         α: 1, a: V, ld: n, op: .N,
+                         b: zKeep, ld: mUsed, op: .N,
+                         β: 0, c: ritzPhi, ld: n)
+            if hasMass {
+                Element.GEMM(m: n, n: actualKeep, k: mUsed,
+                             α: 1, a: MV, ld: n, op: .N,
+                             b: zKeep, ld: mUsed, op: .N,
+                             β: 0, c: ritzMV, ld: n)
+                Element.Copy(x: ritzMV, inc: 1, y: MV, inc: 1, length: n * actualKeep)
+            }
+            Element.Copy(x: ritzPhi, inc: 1, y: V, inc: 1, length: n * actualKeep)
+
+            for c in 0..<actualKeep {
+                if c > 0 {
+                    Element.Zero(x: Hcache.advanced(by: c * mMax), inc: 1, length: c)
+                }
+                Hcache[c * mMax + c] = Element.fromReal(ritzVals[wantedIndices[c]])
+            }
+
+            if bNew > 0 {
+                // Eliminate any ~1e-15 GEMM drift between U and Φ_keep without any extra SparseMultiply
+                Element.GEMM(m: actualKeep, n: bNew, k: n,
+                             α: 1, a: MV, ld: n, op: Element.blasConjTransposeOp,
+                             b: U, ld: n, op: .N,
+                             β: 0, c: hProj, ld: mMax)
+                Element.GEMM(m: n, n: bNew, k: actualKeep,
+                             α: -1, a: V, ld: n, op: .N,
+                             b: hProj, ld: mMax, op: .N,
+                             β: 1, c: U, ld: n)
+                if hasMass {
+                    Element.GEMM(m: n, n: bNew, k: actualKeep,
+                                 α: -1, a: MV, ld: n, op: .N,
+                                 b: hProj, ld: mMax, op: .N,
+                                 β: 1, c: MU, ld: n)
+                }
+                Element.Copy(x: U, inc: 1, y: V.advanced(by: actualKeep * n), inc: 1, length: n * bNew)
+                if hasMass {
+                    Element.Copy(x: MU, inc: 1, y: MV.advanced(by: actualKeep * n), inc: 1, length: n * bNew)
+                }
+                curStart = actualKeep
+                mUsed = actualKeep + bNew
+            } else {
+                let dstV = V.advanced(by: actualKeep * n)
+                let dstMV = MV.advanced(by: actualKeep * n)
+                guard try replenishOrthonormalColumn(vCols: actualKeep, uCols: 0, dstU: dstV, dstMU: dstMV) else {
+                    convergedCols = checkCount
+                    finalPhiPtr = .some(ritzPhi)
+                    break outerRestartLoop
+                }
+                curStart = actualKeep
+                mUsed = actualKeep + 1
+            }
+            prevBelowRecorded = 0
+            nextPeriodicCheckAt = (maxEigenvalue != nil && isPositiveDefinite)
+                ? min(mMax, mUsed + checkStride)
+                : mMax
+            break
+        }
+    }
+
+    guard convergedCols > 0, let phiBase = finalPhiPtr else {
         return SparseEigenResult<Element>(values: [],
                                           vectors: .init(rows: n, cols: 0, ldr: 1, ldc: n, store: []),
                                           iterations: totalMatVecs)
     }
 
-    // 5. Final Direct (K, M) Rayleigh-Ritz Polish on ritzPhi[:, 0..<convergedCols]
-    // Re-orthonormalize ritzPhi[:, 0..<convergedCols] in M-inner product to guarantee machine-precision Φ^H M Φ = I,
-    // then diagonalize K_sub = Φ^H K Φ directly (eliminating any 1/theta - eps shift-invert roundoff!).
-    for c in 0..<convergedCols {
-        let colPtr = ritzPhi.advanced(by: c * n)
-        let pNorm = mNorm(colPtr, wVec)
-        _ = try appendOrthonormalColumn(from: colPtr, preNorm: pNorm, at: c)
-    }
-
-    // U[:, 0..<convergedCols] = K * V[:, 0..<convergedCols]
+    // 5. Fast Batched Direct (K, M) Rayleigh-Ritz Polish on `phiBase[:, 0..<convergedCols]`
+    Element.Copy(x: phiBase, inc: 1, y: V, inc: 1, length: n * convergedCols)
+    let (_, kuPtr) = ensureRitzWorkspace(cols: convergedCols)
+    kuPtr.initialize(repeating: .zero, count: n * convergedCols)
     Element.MultiplySymmetricMatrix(n: n,
                                     nrhs: convergedCols,
                                     colStart: triuK.colStart,
@@ -530,21 +863,18 @@ package func shiftInvertLanczosKernel<Element: SparseSolverCompatibleElement>(
                                     valArray: triuK.valArray,
                                     triangle: .upper,
                                     X: V, ldX: n,
-                                    Y: U, ldY: n)
+                                    Y: kuPtr, ldY: n)
 
-    // Hmat[0..<convergedCols, 0..<convergedCols] = V^H * (K * V)
     Element.GEMM(m: convergedCols, n: convergedCols, k: n,
                  α: 1,
                  a: V, ld: n, op: Element.blasConjTransposeOp,
-                 b: U, ld: n, op: .N,
+                 b: kuPtr, ld: n, op: .N,
                  β: 0,
                  c: Hmat, ld: mMax)
-    let half = Element.fromReal(Real(1) / Real(2))
     for c in 0..<convergedCols {
         for r in 0...c {
             let avg = half * (Hmat[c * mMax + r] + Element.conjugate(Hmat[r * mMax + c]))
             Hmat[c * mMax + r] = (r == c) ? Element.fromReal(Element.realPart(avg)) : avg
-            Hmat[r * mMax + c] = Element.conjugate(Hmat[c * mMax + r])
         }
     }
 
@@ -553,7 +883,6 @@ package func shiftInvertLanczosKernel<Element: SparseSolverCompatibleElement>(
         throw LinAlgError.convergenceFailed(operation: "eigs(direct Rayleigh-Ritz polish)", iterations: totalMatVecs)
     }
 
-    // Filter by optional maxEigenvalue (polishedVals is already sorted ascending!)
     var keepIndices = Array<Int>()
     keepIndices.reserveCapacity(convergedCols)
     for i in 0..<convergedCols {
@@ -604,10 +933,9 @@ private func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement
     triuK: CSCStorage<Element>,
     triuM: Optional<CSCStorage<Element>>,
     sigma: Element.Magnitude
-) throws -> (SparseSolver<Element>.Factorization, Element.Magnitude, Bool) {
+) throws -> (SparseSolver<Element>.Factorization, Element.Magnitude, Bool, Bool) {
     typealias Real = Element.Magnitude
     let symKind = Element.defaultSymmetricKind
-    let scale = characteristicScaleRatio(triuK: triuK, triuM: triuM)
     var kMax: Real = .zero
     for v in triuK.valArray {
         let m = v.magnitude
@@ -615,7 +943,6 @@ private func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement
     }
     if kMax <= .zero { kMax = 1 }
 
-    // Probe vector (1 + random perturbation so every connected component's rigid-body / constant mode is excited)
     var probeRng: UInt64 = 0xD1B54A32D192ED03
     let probeRHS = Array<Element>(unsafeUninitializedCapacity: n) { buf, count in
         for i in 0..<n {
@@ -623,8 +950,8 @@ private func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement
         }
         count = n
     }
-    let rhsNorm = probeRHS.withUnsafeBufferPointer { Element.Norm(n: n, x: $0.baseAddress.unsafelyUnwrapped, inc: 1) }
-    let maxAcceptableAmp = 1 / Real.ulpOfOne.squareRoot() // ~6.7e7 in Float64, ~2.9e3 in Float32
+    let rhsNorm = Element.Norm(n: n, x: probeRHS, inc: 1)
+    let maxAcceptableAmp = 1 / Real.ulpOfOne.squareRoot()
 
     func isWellConditionedFactor(_ raw: Element.SparseOpaqueFactorization, shiftedCSC: CSCStorage<Element>) -> Bool {
         var sol = Array<Element>(repeating: .zero, count: n)
@@ -639,18 +966,18 @@ private func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement
                                             x: sol,
                                             y: &ax)
         }
-        let solNorm = sol.withUnsafeBufferPointer { Element.Norm(n: n, x: $0.baseAddress.unsafelyUnwrapped, inc: 1) }
+        let solNorm = Element.Norm(n: n, x: sol, inc: 1)
         if !solNorm.isFinite || solNorm * kMax > maxAcceptableAmp * max(rhsNorm, 1) {
             return false
         }
         for i in 0..<n {
             ax[i] -= probeRHS[i]
         }
-        let resNorm = ax.withUnsafeBufferPointer { Element.Norm(n: n, x: $0.baseAddress.unsafelyUnwrapped, inc: 1) }
+        let resNorm = Element.Norm(n: n, x: ax, inc: 1)
         return resNorm.isFinite && resNorm <= Real.ulpOfOne.squareRoot() * Real(10) * max(rhsNorm, 1)
     }
 
-    // Pass 1: Exact SPD/HPD Cholesky at user-requested sigma (only accepted if genuinely nonsingular & well-conditioned!)
+    // Pass 1: Exact SPD/HPD Cholesky at user-requested sigma (fast path — skips scanning triuM when K is SPD!)
     let exactShifted = shiftedUpperTriangle(triuK: triuK, triuM: triuM, sigma: sigma)
     let rawChol0 = Element.Factorization(type: SparseFactorizationCholesky,
                                          m: n, n: n,
@@ -661,12 +988,13 @@ private func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement
                                          opA: .N)
     if Element.FactorizationStatus(factorization: rawChol0) == SparseStatusOK &&
        isWellConditionedFactor(rawChol0, shiftedCSC: exactShifted) {
-        return (SparseSolver<Element>.Factorization(rawValue: rawChol0, backingCSC: .some(exactShifted)), sigma, true)
+        return (SparseSolver<Element>.Factorization(rawValue: rawChol0, backingCSC: .some(exactShifted)), sigma, true, false)
     }
     var lastStatus = Element.FactorizationStatus(factorization: rawChol0)
     Element.Cleanup(factorization: rawChol0)
 
     // Pass 2: Adaptive positive shift (sigmaEff = sigma - eps) for semi-definite K >= 0 (e.g., rigid-body zero modes)
+    let scale = characteristicScaleRatio(triuK: triuK, triuM: triuM)
     let baseEps = Element.shiftRegularizationBase * scale
     let multipliers: Array<Real> = [1, 10, 100]
     for mult in multipliers {
@@ -681,7 +1009,7 @@ private func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement
                                             opA: .N)
         lastStatus = Element.FactorizationStatus(factorization: rawChol)
         if lastStatus == SparseStatusOK && isWellConditionedFactor(rawChol, shiftedCSC: shifted) {
-            return (SparseSolver<Element>.Factorization(rawValue: rawChol, backingCSC: .some(shifted)), sigmaTry, true)
+            return (SparseSolver<Element>.Factorization(rawValue: rawChol, backingCSC: .some(shifted)), sigmaTry, true, true)
         }
         Element.Cleanup(factorization: rawChol)
     }
@@ -699,7 +1027,7 @@ private func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement
                                             opA: .N)
         lastStatus = Element.FactorizationStatus(factorization: rawLDLT)
         if lastStatus == SparseStatusOK && isWellConditionedFactor(rawLDLT, shiftedCSC: shifted) {
-            return (SparseSolver<Element>.Factorization(rawValue: rawLDLT, backingCSC: .some(shifted)), sigmaTry, false)
+            return (SparseSolver<Element>.Factorization(rawValue: rawLDLT, backingCSC: .some(shifted)), sigmaTry, false, true)
         }
         Element.Cleanup(factorization: rawLDLT)
     }

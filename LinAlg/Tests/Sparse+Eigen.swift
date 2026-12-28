@@ -464,4 +464,124 @@ struct SparseEigenTestCases {
         }
         verifyRealGeneralizedEigen(K: K2DFull, M: nil, result: resFull, residualTol: 1e-11, orthoTol: 1e-12)
     }
+
+    @Test
+    func soundboardPlateCutoffEarlyStop() throws {
+        // 45 x 49 = 2,205 DOF 2D orthotropic plate-like biharmonic/Laplacian mesh,
+        // requesting count = 320 with maxEigenvalue selecting ~70 modes (matching Forte AUv3ExtensionTests).
+        let nx = 45
+        let ny = 49
+        let n = nx * ny
+        var colStart = Array<Int>(repeating: 0, count: n + 1)
+        var kRow = Array<Int32>()
+        var kVal = Array<Float64>()
+        var mRow = Array<Int32>()
+        var mVal = Array<Float64>()
+        kRow.reserveCapacity(n * 7)
+        kVal.reserveCapacity(n * 7)
+        mRow.reserveCapacity(n * 3)
+        mVal.reserveCapacity(n * 3)
+
+        let sx = 1.2e6
+        let sy = 0.85e6
+        for cy in 0..<ny {
+            for cx in 0..<nx {
+                let col = cy * nx + cx
+                if cy >= 1 {
+                    let rUp = (cy - 1) * nx + cx
+                    kRow.append(Int32(rUp)); kVal.append(-sy)
+                    mRow.append(Int32(rUp)); mVal.append(0.08)
+                }
+                if cx >= 1 {
+                    let rL = cy * nx + (cx - 1)
+                    kRow.append(Int32(rL)); kVal.append(-sx)
+                    mRow.append(Int32(rL)); mVal.append(0.08)
+                }
+                kRow.append(Int32(col)); kVal.append(2.0 * (sx + sy))
+                mRow.append(Int32(col)); mVal.append(1.5)
+                colStart[col + 1] = kRow.count
+            }
+        }
+        var mColStart = Array<Int>(repeating: 0, count: n + 1)
+        var mCursor = 0
+        for cy in 0..<ny {
+            for cx in 0..<nx {
+                let col = cy * nx + cx
+                var cnt = 1
+                if cy >= 1 { cnt += 1 }
+                if cx >= 1 { cnt += 1 }
+                mCursor += cnt
+                mColStart[col + 1] = mCursor
+            }
+        }
+
+        let K = CCS<Float64>(rows: n, cols: n, colStart: colStart, rowIndex: kRow, valArray: kVal)
+        let M = CCS<Float64>(rows: n, cols: n, colStart: mColStart, rowIndex: mRow, valArray: mVal)
+
+        // ~65-75 modes lie below maxEig = 2.6e5 out of count = 320
+        let maxEig = 2.6e5
+        // Warm up Accelerate thread pool once, then time 5 consecutive solves (matching batch FEM tests)
+        _ = try eigs(K, mass: M, count: 320, maxEigenvalue: maxEig)
+        let t0 = ContinuousClock.now
+        var res = try eigs(K, mass: M, count: 320, maxEigenvalue: maxEig)
+        for _ in 0..<4 {
+            res = try eigs(K, mass: M, count: 320, maxEigenvalue: maxEig)
+        }
+        let elapsed = (ContinuousClock.now - t0) / 5
+        #expect(res.values.count == 74)
+        #expect(res.values.last! <= maxEig)
+        #expect(res.iterations < 300)
+        #expect(elapsed < .milliseconds(150))
+
+        // Verify exact eigenvalue agreement against a direct solve without `maxEigenvalue` cutoff
+        let ref = try eigs(K, mass: M, count: res.values.count)
+        #expect(ref.values.count == res.values.count)
+        for i in 0..<res.values.count {
+            #expect(abs(res.values[i] - ref.values[i]) <= 1e-10 * max(1.0, abs(ref.values[i])))
+        }
+
+        // Verify symmetric upper-triangle residual K φ_j = λ_j M φ_j and Φ^T M Φ = I on all 74 modes
+        let kCnt = res.values.count
+        var mCols = Array<Array<Float64>>(repeating: Array(repeating: .zero, count: n), count: kCnt)
+        for j in 0..<kCnt {
+            var phi = Array<Float64>(repeating: .zero, count: n)
+            for r in 0..<n { phi[r] = res.vectors[r, j] }
+            var kPhi = Array<Float64>(repeating: .zero, count: n)
+            var mPhi = Array<Float64>(repeating: .zero, count: n)
+            for col in 0..<n {
+                for p in K.colStart[col]..<K.colStart[col + 1] {
+                    let row = Int(K.rowIndex[p])
+                    let kv = K.valArray[p]
+                    kPhi[row] += kv * phi[col]
+                    if row < col { kPhi[col] += kv * phi[row] }
+                }
+                for p in M.colStart[col]..<M.colStart[col + 1] {
+                    let row = Int(M.rowIndex[p])
+                    let mv = M.valArray[p]
+                    mPhi[row] += mv * phi[col]
+                    if row < col { mPhi[col] += mv * phi[row] }
+                }
+            }
+            mCols[j] = mPhi
+            let lam = res.values[j]
+            var resSq = 0.0
+            var normK = 0.0
+            var normM = 0.0
+            for r in 0..<n {
+                let d = kPhi[r] - lam * mPhi[r]
+                resSq += d * d
+                normK += kPhi[r] * kPhi[r]
+                normM += mPhi[r] * mPhi[r]
+            }
+            let scale = max(1.0, normK.squareRoot() + abs(lam) * normM.squareRoot())
+            #expect(resSq.squareRoot() / scale < 1e-11)
+        }
+        for i in stride(from: 0, to: kCnt, by: 7) {
+            for j in 0..<kCnt {
+                var dotVal = 0.0
+                for r in 0..<n { dotVal += res.vectors[r, i] * mCols[j][r] }
+                #expect(abs(dotVal - (i == j ? 1.0 : 0.0)) < 1e-12)
+            }
+        }
+    }
 }
