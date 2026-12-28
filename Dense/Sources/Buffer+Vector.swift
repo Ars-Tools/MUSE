@@ -15,7 +15,17 @@ extension Buffer {
         public let count: Int
         public let inc: Int
         @usableFromInline
-        private(set) var store: Storage
+        package var store: Storage
+        @inlinable@inline(__always)
+        public var storage: Storage {
+            _read { yield store }
+        }
+        @inlinable@inline(__always)@_transparent
+        package init(count: Int, inc: Int, store: Storage) {
+            self.count = count
+            self.inc = inc
+            self.store = store
+        }
     }
 }
 extension Buffer.Vector {

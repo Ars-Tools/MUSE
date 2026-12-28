@@ -16,9 +16,34 @@ extension Matrix where Element: Numeric {
         public typealias V = Vector<Element>.DOK
         public let rows: Int
         public let cols: Int
-        @usableFromInline private(set) var colStart: Array<Int>
-        @usableFromInline private(set) var rowIndex: Array<Int32>
-        @usableFromInline private(set) var valArray: Array<Element>
+        @usableFromInline package var _colStart: Array<Int>
+        @usableFromInline package var _rowIndex: Array<Int32>
+        @usableFromInline package var _valArray: Array<Element>
+        @inlinable@inline(__always)
+        public var colStart: Array<Int> {
+            _read { yield _colStart }
+        }
+        @inlinable@inline(__always)
+        public var rowIndex: Array<Int32> {
+            _read { yield _rowIndex }
+        }
+        @inlinable@inline(__always)
+        public var valArray: Array<Element> {
+            _read { yield _valArray }
+        }
+        @inlinable
+        public init(rows: Int, cols: Int, colStart: Array<Int>, rowIndex: Array<Int32>, valArray: Array<Element>) {
+            precondition(0 <= rows && 0 <= cols, "matrix dimensions must be non-negative")
+            precondition(colStart.count == cols + 1 || (cols == 0 && colStart.count == 2), "colStart.count must be cols + 1")
+            precondition(colStart.first == 0, "colStart.first must be 0")
+            precondition(rowIndex.count == valArray.count, "rowIndex.count must equal valArray.count")
+            precondition(colStart.last == valArray.count, "colStart.last must equal valArray.count")
+            self.rows = rows
+            self.cols = cols
+            self._colStart = colStart
+            self._rowIndex = rowIndex
+            self._valArray = valArray
+        }
     }
 }
 extension Matrix.CCS {
@@ -32,7 +57,7 @@ extension Matrix.CCS {
             Dictionary(uniqueKeysWithValues: zip(rowIndex[colStart[$0]..<colStart[$0+1]], valArray[colStart[$0]..<colStart[$0+1]]))
         }
         try change(&lil)
-        (colStart, rowIndex, valArray) = lil.reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
+        (_colStart, _rowIndex, _valArray) = lil.reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
             for (row, val) in $1 where val != .zero {
                 $0.2.append(val)
                 $0.1.append(.init(row))
@@ -151,7 +176,7 @@ extension Matrix.CCS {
     @inlinable
     init(shape: (Int, Int), lil: some Sequence<some Sequence<(Int, Element)>>) {
         (rows, cols) = shape
-        (colStart, rowIndex, valArray) = lil.reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
+        (_colStart, _rowIndex, _valArray) = lil.reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
             for (idx, val) in $1 where val != .zero {
                 $0.2.append(val)
                 $0.1.append(.init(idx))
@@ -165,14 +190,14 @@ extension Matrix.CCS {
     public init(shape: (Int, Int)) {
         (rows, cols) = shape
         precondition([rows, cols].allSatisfy { .zero < $0 }, "size should be greater than 0")
-        colStart = .init(repeating: .zero, count: cols &+ 1)
-        rowIndex = .init()
-        valArray = .init()
+        _colStart = .init(repeating: .zero, count: cols &+ 1)
+        _rowIndex = .init()
+        _valArray = .init()
     }
     @inlinable
     public init(shape: (Int, Int), _ source: some Sequence<(SIMD2<Int>, Element)>) {
         (rows, cols) = shape
-        (colStart, rowIndex, valArray) = source.reduce(into: Array<Dictionary<Int, Element>>(repeating: .init(), count: max(1, cols))) {
+        (_colStart, _rowIndex, _valArray) = source.reduce(into: Array<Dictionary<Int, Element>>(repeating: .init(), count: max(1, cols))) {
             $0[$1.0.y].updateValue($1.1, forKey: $1.0.x)
         }.reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
             for (idx, val) in $1 where val != .zero {
@@ -184,9 +209,13 @@ extension Matrix.CCS {
     }
     @inlinable
     public init(_ source: some SparseMatrix<Element>) {
+        if let ccs = source as? Self {
+            self = ccs
+            return
+        }
         rows = source.rows
         cols = source.cols
-        (colStart, rowIndex, valArray) = switch source.lil(for: .columnMajor) {
+        (_colStart, _rowIndex, _valArray) = switch source.lil(for: .columnMajor) {
         case (.rowMajor, let lil):
             Sparse.transpose(lil: lil, for: cols).reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
                 for (idx, val) in $1 where val != .zero {
@@ -211,7 +240,7 @@ extension Matrix.CCS {
         cols = lil.count
         precondition(0 < rows)
         precondition(0 < cols)
-        (colStart, rowIndex, valArray) = lil.reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
+        (_colStart, _rowIndex, _valArray) = lil.reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
             for (col, val) in $1.enumerated() where ε < val.magnitude {
                 $0.2.append(val)
                 $0.1.append(.init(col))
@@ -237,7 +266,7 @@ extension Matrix.CCS {
         precondition(layout.count == 2)
         let ldr = layout[0]
         let ldc = layout[1]
-        (colStart, rowIndex, valArray) = result.withUnsafePointerWithFallback { [rows, cols] buffer in
+        (_colStart, _rowIndex, _valArray) = result.withUnsafePointerWithFallback { [rows, cols] buffer in
             (0..<cols).reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
                 for si in 0..<rows where ε < buffer[si * ldr + $1 * ldc].magnitude {
                     $0.2.append(buffer[si * ldr + $1 * ldc])
@@ -257,7 +286,7 @@ extension Matrix.CCS {
         precondition(layout.count == 2)
         let ldr = layout[0]
         let ldc = layout[1]
-        (colStart, rowIndex, valArray) = await result.withUnsafePointerWithFallback { [rows, cols] buffer in
+        (_colStart, _rowIndex, _valArray) = await result.withUnsafePointerWithFallback { [rows, cols] buffer in
             (0..<cols).reduce(into: (Array<Int>(arrayLiteral: 0), Array<Int32>(), Array<Element>())) {
                 for si in 0..<rows where ε < buffer[si * ldr + $1 * ldc].magnitude {
                     $0.2.append(buffer[si * ldr + $1 * ldc])

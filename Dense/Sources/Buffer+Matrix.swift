@@ -17,7 +17,19 @@ extension Buffer {
         public let ldr: Int
         public let ldc: Int
         @usableFromInline
-        private(set) var store: Storage
+        package var store: Storage
+        @inlinable@inline(__always)
+        public var storage: Storage {
+            _read { yield store }
+        }
+        @inlinable@inline(__always)@_transparent
+        package init(rows: Int, cols: Int, ldr: Int, ldc: Int, store: Storage) {
+            self.rows = rows
+            self.cols = cols
+            self.ldr = ldr
+            self.ldc = ldc
+            self.store = store
+        }
     }
 }
 extension Buffer.Matrix {

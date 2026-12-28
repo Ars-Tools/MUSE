@@ -97,17 +97,17 @@ public func*<Element: Numeric>(lhs: Element, rhs: some SparseMatrix<Element>) ->
 }
 // MARK: Scale
 @inlinable@inline(__always)@_transparent
-func*<Element: Numeric, Source: Sequence<(Int, Element)>>(_ factor: Element, _ source: Source) -> LazyMapSequence<Source, (Int, Element)> {
+package func*<Element: Numeric, Source: Sequence<(Int, Element)>>(_ factor: Element, _ source: Source) -> LazyMapSequence<Source, (Int, Element)> {
     source.lazy.map { ($0, factor * $1) }
 }
 @_disfavoredOverload
 @inlinable@inline(__always)@_transparent
-func*<Element: Numeric>(_ factor: Element, _ source: Dictionary<Int, Element>) -> some Sequence<(Int, Element)> {
+package func*<Element: Numeric>(_ factor: Element, _ source: Dictionary<Int, Element>) -> some Sequence<(Int, Element)> {
     source.lazy.map { ($0, factor * $1) }
 }
 // MARK: ADD
 @inlinable@inline(__always)@_transparent
-func+<Element: Numeric>(_ lhs: some Sequence<(Int, Element)>, _ rhs: some Sequence<(Int, Element)>) -> some Sequence<(Int, Element)> {
+package func+<Element: Numeric>(_ lhs: some Sequence<(Int, Element)>, _ rhs: some Sequence<(Int, Element)>) -> some Sequence<(Int, Element)> {
     var lhs = lhs.sorted(using: KeyPathComparator(\.0)).makeIterator()
     var rhs = rhs.sorted(using: KeyPathComparator(\.0)).makeIterator()
     return sequence(state: (lhs.next(), rhs.next())) {
@@ -135,19 +135,19 @@ func+<Element: Numeric>(_ lhs: some Sequence<(Int, Element)>, _ rhs: some Sequen
 }
 @_disfavoredOverload
 @inlinable@inline(__always)@_transparent
-func+<Element: Numeric>(lhs: some Sequence<(Int, Element)>, rhs: Dictionary<Int, Element>) -> some Sequence<(Int, Element)> {
+package func+<Element: Numeric>(lhs: some Sequence<(Int, Element)>, rhs: Dictionary<Int, Element>) -> some Sequence<(Int, Element)> {
     let rhs: some Sequence<(Int, Element)> = rhs.lazy.map(\.self)
     return lhs + rhs
 }
 @_disfavoredOverload
 @inlinable@inline(__always)@_transparent
-func+<Element: Numeric>(lhs: Dictionary<Int, Element>, rhs: some Sequence<(Int, Element)>) -> some Sequence<(Int, Element)> {
+package func+<Element: Numeric>(lhs: Dictionary<Int, Element>, rhs: some Sequence<(Int, Element)>) -> some Sequence<(Int, Element)> {
     let lhs: some Sequence<(Int, Element)> = lhs.lazy.map(\.self)
     return lhs + rhs
 }
 @_disfavoredOverload
 @inlinable@inline(__always)@_transparent
-func+<Element: Numeric>(lhs: Dictionary<Int, Element>, rhs: Dictionary<Int, Element>) -> LazyMapSequence<LazyFilterSequence<LazyMapSequence<Set<Int>, Optional<(Int, Element)>>>, (Int, Element)> {
+package func+<Element: Numeric>(lhs: Dictionary<Int, Element>, rhs: Dictionary<Int, Element>) -> LazyMapSequence<LazyFilterSequence<LazyMapSequence<Set<Int>, Optional<(Int, Element)>>>, (Int, Element)> {
     let key = switch (lhs.keys, rhs.keys) {
     case (let l, let r) where l.count < r.count:
         Set(r).union(l)

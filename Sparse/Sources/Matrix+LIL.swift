@@ -8,26 +8,32 @@ import protocol Dense.Matrix
 import typealias Layout.MemoryStrategy
 extension Matrix where Element: Numeric {
     @dynamicMemberLookup
-    @usableFromInline@frozen struct LIL {
-        @usableFromInline typealias S = LIL
-        @usableFromInline typealias T = LIL
-        @usableFromInline typealias U = Element
+    @usableFromInline@frozen package struct LIL {
+        @usableFromInline package typealias S = LIL
+        @usableFromInline package typealias T = LIL
+        @usableFromInline package typealias U = Element
     //    @usableFromInline typealias V = COV<Element, LazyMapSequence<LazyFilterSequence<LazyMapSequence<EnumeratedSequence<ArraySlice<Dictionary<Int, Element>>>, Optional<(Int, Element)>>>, (Int, Element)>>
-        @usableFromInline typealias V = Vector<Element>.DOK
-        @usableFromInline let major: MemoryStrategy
-        @usableFromInline let count: Int
-        @usableFromInline var store: Array<Dictionary<Int, Element>>
+        @usableFromInline package typealias V = Vector<Element>.DOK
+        @usableFromInline package let major: MemoryStrategy
+        @usableFromInline package let count: Int
+        @usableFromInline package var store: Array<Dictionary<Int, Element>>
+        @inlinable@usableFromInline
+        package init(major: MemoryStrategy, count: Int, store: Array<Dictionary<Int, Element>>) {
+            self.major = major
+            self.count = count
+            self.store = store
+        }
     }
 }
 extension Matrix.LIL {
     @inlinable
-    subscript<Λ>(dynamicMember lookup: KeyPath<Array<Dictionary<Int, Element>>, Λ>) -> Λ {
+    package subscript<Λ>(dynamicMember lookup: KeyPath<Array<Dictionary<Int, Element>>, Λ>) -> Λ {
         _read {
             yield store[keyPath: lookup]
         }
     }
     @inlinable
-    subscript<Λ>(dynamicMember lookup: ReferenceWritableKeyPath<Array<Dictionary<Int, Element>>, Λ>) -> Λ {
+    package subscript<Λ>(dynamicMember lookup: ReferenceWritableKeyPath<Array<Dictionary<Int, Element>>, Λ>) -> Λ {
         _read {
             yield store[keyPath: lookup]
         }
@@ -38,7 +44,7 @@ extension Matrix.LIL {
 }
 extension Matrix.LIL: MutableSparseMatrix {
     @inlinable
-    var rows: Int {
+    package var rows: Int {
         switch major {
         case.rowMajor:
             store.count
@@ -47,7 +53,7 @@ extension Matrix.LIL: MutableSparseMatrix {
         }
     }
     @inlinable
-    var cols: Int {
+    package var cols: Int {
         switch major {
         case.rowMajor:
             count
@@ -56,11 +62,11 @@ extension Matrix.LIL: MutableSparseMatrix {
         }
     }
     @usableFromInline
-    var transpose: T {
+    package var transpose: T {
         .init(major: major.transpose, count: count, store: store)
     }
     @usableFromInline
-    var diagonal: V {
+    package var diagonal: V {
         get {
             .init(count: min(count, store.count), store: .init(uniqueKeysWithValues: store.prefix(min(store.count, count)).enumerated().lazy.compactMap {
                 switch $1[$0] {
@@ -81,7 +87,7 @@ extension Matrix.LIL: MutableSparseMatrix {
         }
     }
     @usableFromInline
-    subscript(row: Int, col: Int) -> Element {
+    package subscript(row: Int, col: Int) -> Element {
         get {
             switch major {
             case.rowMajor:
@@ -100,7 +106,7 @@ extension Matrix.LIL: MutableSparseMatrix {
         }
     }
     @usableFromInline
-    subscript(row: Int, col: some RangeExpression<Int>) -> V {
+    package subscript(row: Int, col: some RangeExpression<Int>) -> V {
         get {
             switch major {
             case.rowMajor:
@@ -142,7 +148,7 @@ extension Matrix.LIL: MutableSparseMatrix {
         }
     }
     @usableFromInline
-    subscript(row: some RangeExpression<Int>, col: Int) -> V {
+    package subscript(row: some RangeExpression<Int>, col: Int) -> V {
         get {
             switch major {
             case.rowMajor:
@@ -184,7 +190,7 @@ extension Matrix.LIL: MutableSparseMatrix {
         }
     }
     @usableFromInline
-    subscript(row: some RangeExpression<Int>, col: some RangeExpression<Int>) -> S {
+    package subscript(row: some RangeExpression<Int>, col: some RangeExpression<Int>) -> S {
         get {
             switch major {
             case.rowMajor:
@@ -225,7 +231,7 @@ extension Matrix.LIL: MutableSparseMatrix {
                 case.columnMajor:
                     for (idx, vec) in newValue.store.enumerated() {
                         for (key, val) in vec where val != .zero {
-                            store[key].updateValue(val, forKey: idx &+ row.lowerBound)
+                            store[key &+ row.lowerBound].updateValue(val, forKey: idx &+ col.lowerBound)
                         }
                     }
                 }
@@ -241,7 +247,7 @@ extension Matrix.LIL: MutableSparseMatrix {
                 case.rowMajor:
                     for (idx, vec) in newValue.store.enumerated() {
                         for (key, val) in vec where val != .zero {
-                            store[key].updateValue(val, forKey: idx &+ col.lowerBound)
+                            store[key &+ col.lowerBound].updateValue(val, forKey: idx &+ row.lowerBound)
                         }
                     }
                 case.columnMajor:
@@ -255,7 +261,7 @@ extension Matrix.LIL: MutableSparseMatrix {
         }
     }
     @usableFromInline
-    func lil(for layout: MemoryStrategy) -> (MemoryStrategy, Array<LazyMapSequence<LazyFilterSequence<LazyMapSequence<Dictionary<Int, Element>, Optional<(Int, Element)>>>, (Int, Element)>>) {
+    package func lil(for layout: MemoryStrategy) -> (MemoryStrategy, Array<LazyMapSequence<LazyFilterSequence<LazyMapSequence<Dictionary<Int, Element>, Optional<(Int, Element)>>>, (Int, Element)>>) {
         switch major {
         case.rowMajor:
             (.rowMajor, store.map(unpack))
@@ -266,7 +272,7 @@ extension Matrix.LIL: MutableSparseMatrix {
 }
 extension Matrix.LIL {
     @inlinable
-    init(shape: (Int, Int), _ nonzero: some Sequence<(SIMD2<Int>, Element)>) {
+    package init(shape: (Int, Int), _ nonzero: some Sequence<(SIMD2<Int>, Element)>) {
         count = shape.0
         major = .default
         store = nonzero.reduce(into: .init(repeating: .init(), count: shape.1)) {
@@ -276,7 +282,7 @@ extension Matrix.LIL {
 }
 extension Matrix.LIL {
     @inlinable
-    init(diagonal vector: some SparseVector<Element>, for layout: MemoryStrategy) {
+    package init(diagonal vector: some SparseVector<Element>, for layout: MemoryStrategy) {
         count = vector.count
         major = layout
         store = vector.coo.reduce(into: .init(repeating: .init(), count: count)) {
@@ -284,17 +290,17 @@ extension Matrix.LIL {
         }
     }
     @usableFromInline
-    init(identity count: Int, for layout: MemoryStrategy) {
+    package init(identity count: Int, for layout: MemoryStrategy) {
         self.init(diagonal: Vector<Element>.COV(count: count, coo: repeatElement(1 as Element, count: count).enumerated().lazy.map(\.self)), for: layout)
     }
     @inlinable
-    init(identity count: Int) {
+    package init(identity count: Int) {
         self.init(identity: count, for: .columnMajor)
     }
 }
 extension Matrix.LIL {
     @inlinable
-    init(_ source: some SparseMatrix<Element>, for layout: MemoryStrategy) {
+    package init(_ source: some SparseMatrix<Element>, for layout: MemoryStrategy) {
         switch source.lil(for: layout) {
         case (layout, let lil):
             major = layout
@@ -326,7 +332,7 @@ extension Matrix.LIL {
         }
     }
     @inlinable
-    init(_ source: some SparseMatrix<Element>) {
+    package init(_ source: some SparseMatrix<Element>) {
         switch source.lil(for: .default) {
         case (.rowMajor, let lil):
             major = .rowMajor
@@ -340,4 +346,4 @@ extension Matrix.LIL {
     }
 }
 extension Matrix.LIL: CustomStringConvertible {}
-typealias LIL<Element: MutableSparseScalar<Element> & Numeric> = Matrix<Element>.LIL
+package typealias LIL<Element: MutableSparseScalar<Element> & Numeric> = Matrix<Element>.LIL

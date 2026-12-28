@@ -6,11 +6,11 @@
 //
 import func Layout.product
 @inlinable@inline(__always)
-func unpack<Key, Value: Numeric>(_ dictionary: Dictionary<Key, Value>) -> LazyMapSequence<LazyFilterSequence<LazyMapSequence<Dictionary<Key, Value>, Optional<(Key, Value)>>>, (Key, Value)> {
+package func unpack<Key, Value: Numeric>(_ dictionary: Dictionary<Key, Value>) -> LazyMapSequence<LazyFilterSequence<LazyMapSequence<Dictionary<Key, Value>, Optional<(Key, Value)>>>, (Key, Value)> {
     dictionary.lazy.compactMap { $1 == .zero ? .none : .some(($0, $1)) }
 }
 @inlinable@inline(__always)
-func transpose<Element>(lil: some Collection<some Sequence<(Int, Element)>>, for count: Int) -> Array<Dictionary<Int, Element>> {
+package func transpose<Element>(lil: some Collection<some Sequence<(Int, Element)>>, for count: Int) -> Array<Dictionary<Int, Element>> {
     lil.enumerated().reduce(into: Array<Dictionary<Int, Element>>(repeating: .init(), count: count)) {
         for (idx, val) in $1.1 {
             $0[idx].updateValue(val, forKey: $1.0)

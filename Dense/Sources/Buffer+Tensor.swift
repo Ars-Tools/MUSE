@@ -14,8 +14,18 @@ extension Buffer {
         public typealias U = Buffer<Storage.SubSequence>.Tensor
         public typealias V = Buffer<Storage.SubSequence>.Tensor
         public let shape: Array<Int>
-        @usableFromInline let pitch: Array<Int>
-        @usableFromInline private(set) var store: Storage
+        @usableFromInline package let pitch: Array<Int>
+        @usableFromInline package var store: Storage
+        @inlinable@inline(__always)
+        public var storage: Storage {
+            _read { yield store }
+        }
+        @inlinable@inline(__always)@_transparent
+        package init(shape: Array<Int>, pitch: Array<Int>, store: Storage) {
+            self.shape = shape
+            self.pitch = pitch
+            self.store = store
+        }
     }
 }
 extension Buffer.Tensor {

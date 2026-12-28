@@ -6,11 +6,16 @@
 //
 extension Vector where Element: Numeric {
     @dynamicMemberLookup
-    @usableFromInline@frozen struct COV<COO: Sequence<(Int, Element)> & Sendable> {
-        @usableFromInline typealias U = Element
-        @usableFromInline typealias V = Self
-        @usableFromInline let count: Int
-        @usableFromInline let coo: COO
+    @usableFromInline@frozen package struct COV<COO: Sequence<(Int, Element)> & Sendable> {
+        @usableFromInline package typealias U = Element
+        @usableFromInline package typealias V = Self
+        @usableFromInline package let count: Int
+        @usableFromInline package let coo: COO
+        @inlinable@usableFromInline
+        package init(count: Int, coo: COO) {
+            self.count = count
+            self.coo = coo
+        }
     }
 }
 extension Vector.COV {
@@ -29,15 +34,15 @@ extension Vector.COV {
     }
 }
 extension Vector.COV: SparseVector {
-    @usableFromInline typealias Element = Element
+    @usableFromInline package typealias Element = Element
     @inlinable
-    subscript(position: Int) -> Element {
+    package subscript(position: Int) -> Element {
         coo.first {
             $0 == position && $1 != .zero
         }.map(\.1) ?? .zero
     }
     @usableFromInline
-    subscript(bounds: some RangeExpression<Int>) -> Vector.COV<LazyMapSequence<LazyFilterSequence<LazyMapSequence<COO, Optional<(Int, Element)>>>, (Int, Element)>> {
+    package subscript(bounds: some RangeExpression<Int>) -> Vector.COV<LazyMapSequence<LazyFilterSequence<LazyMapSequence<COO, Optional<(Int, Element)>>>, (Int, Element)>> {
         let bounds = bounds.relative(to: 0..<count)
         return.init(count: bounds.count, coo: coo.lazy.compactMap {
             switch ($0, $1) {

@@ -127,3 +127,63 @@ __LAPACK_int const syev(__LAPACK_int const n,
            &info);
     return info ? info : work ? info : size;
 }
+// MARK: HEEV
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const heev(__LAPACK_int const n,
+                        complex64_t*__nullable const A, __LAPACK_int const ldA, uplo_t const uploA, bool const eigvA,
+                        float32_t*__nullable const w,
+                        complex64_t*__nullable const work, __LAPACK_int const lwork,
+                        float32_t*__nonnull const rwork /* require max(1, 3N-2) elements */) {
+    static __LAPACK_int const query = -1;
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    __complex float size = 0;
+    cheev_(job + !eigvA, &uploA, &n,
+           (__LAPACK_float_complex*)A, &ldA,
+           w,
+           work ? (__LAPACK_float_complex*)work : (__LAPACK_float_complex*)&size, work ? &lwork : &query,
+           rwork,
+           &info);
+    return info ? info : work ? info : (__LAPACK_int)__real(size);
+}
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const heev(__LAPACK_int const n,
+                        complex128_t*__nullable const A, __LAPACK_int const ldA, uplo_t const uploA, bool const eigvA,
+                        float64_t*__nullable const w,
+                        complex128_t*__nullable const work, __LAPACK_int const lwork,
+                        float64_t*__nonnull const rwork /* require max(1, 3N-2) elements */) {
+    static __LAPACK_int const query = -1;
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    __complex double size = 0;
+    zheev_(job + !eigvA, &uploA, &n,
+           (__LAPACK_double_complex*)A, &ldA,
+           w,
+           work ? (__LAPACK_double_complex*)work : (__LAPACK_double_complex*)&size, work ? &lwork : &query,
+           rwork,
+           &info);
+    return info ? info : work ? info : (__LAPACK_int)__real(size);
+}
+// MARK: STEV
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const stev(__LAPACK_int const n,
+                        float32_t*__nonnull const d,
+                        float32_t*__nullable const e,
+                        float32_t*__nullable const z, __LAPACK_int const ldZ,
+                        float32_t*__nullable const work /* require max(1, 2N-2) elements if z != NULL */) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    sstev_(job + !z, &n, d, e, z, &ldZ, work, &info);
+    return info;
+}
+__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
+__LAPACK_int const stev(__LAPACK_int const n,
+                        float64_t*__nonnull const d,
+                        float64_t*__nullable const e,
+                        float64_t*__nullable const z, __LAPACK_int const ldZ,
+                        float64_t*__nullable const work /* require max(1, 2N-2) elements if z != NULL */) {
+    static char const job[] = "VN";
+    __LAPACK_int info = 0;
+    dstev_(job + !z, &n, d, e, z, &ldZ, work, &info);
+    return info;
+}

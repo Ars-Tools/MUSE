@@ -16,7 +16,7 @@ let package = Package(
 		),
         .library(
             name: "MUSE.Algorithms",
-            targets: ["Optimise"]
+            targets: ["LinAlg", "Optimise"]
         ),
 		.library(
 			name: "MUSE.Essentials",
@@ -69,6 +69,24 @@ let package = Package(
                 .define("ACCELERATE_NEW_LAPACK"),
                 .define("ACCELERATE_LAPACK_ILP64")
             ]
+		),
+		.target(
+			name: "LinAlg",
+			dependencies: ["Dense", "Sparse", "AltVec", "AMX"],
+			path: "LinAlg/Sources",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
+		),
+		.testTarget(
+			name: "LinAlgTests",
+			dependencies: ["LinAlg", "Dense", "Sparse", "Numerics"],
+			path: "LinAlg/Tests",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
 		),
 		.target(
 			name: "Optimise",

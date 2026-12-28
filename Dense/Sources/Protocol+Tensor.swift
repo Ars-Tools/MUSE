@@ -39,7 +39,7 @@ extension InstantTensor {
 }
 //
 @usableFromInline
-enum Error: Swift.Error {
+package enum Error: Swift.Error {
     case shapeMismatch
     case numericalError(tensor: any Tensor, status: Any, operation: String)
 }

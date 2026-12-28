@@ -65,7 +65,7 @@ extension Solver.SD: Tensor {
         let zm = capacity(alloc: zk, stride: zs)
         switch x.lil(for: .columnMajor) {
         case (.rowMajor, let lil):
-            let crs = CRS(shape: (x.rows, x.cols), lil: lil)
+            let crs = (x as? CRS<Element>) ?? CRS(shape: (x.rows, x.cols), lil: lil)
             switch (ldb, ldc) {
             case ((1, let ldb), (1, let ldc)):
                 let ldx = max(k, ldb)
@@ -139,7 +139,7 @@ extension Solver.SD: Tensor {
                 fatalError("not implemented")
             }
         case (.columnMajor, let lil):
-            let ccs = CCS(shape: (x.rows, x.cols), lil: lil)
+            let ccs = (x as? CCS<Element>) ?? CCS(shape: (x.rows, x.cols), lil: lil)
             switch (ldb, ldc) {
             case ((1, let ldb), (1, let ldc)):
                 let ldx = max(k, ldb)
@@ -226,7 +226,7 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
         let zm = capacity(alloc: zk, stride: zs)
         switch x.lil(for: .columnMajor) {
         case (.rowMajor, let lil):
-            let crs = CRS(shape: (x.rows, x.cols), lil: lil)
+            let crs = (x as? CRS<Element>) ?? CRS(shape: (x.rows, x.cols), lil: lil)
             switch (ldb, ldc) {
             case ((1, let ldb), (1, let ldc)):
                 let ldx = max(k, ldb)
@@ -300,7 +300,7 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
                 fatalError("not implemented")
             }
         case (.columnMajor, let lil):
-            let ccs = CCS(shape: (x.rows, x.cols), lil: lil)
+            let ccs = (x as? CCS<Element>) ?? CCS(shape: (x.rows, x.cols), lil: lil)
             switch (ldb, ldc) {
             case ((1, let ldb), (1, let ldc)):
                 let ldx = max(k, ldb)
@@ -418,7 +418,7 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
         let zm = capacity(alloc: zk, stride: zs)
         switch y.lil(for: .columnMajor) {
         case (.rowMajor, let lil):
-            let crs = CRS(shape: (y.rows, y.cols), lil: lil)
+            let crs = (y as? CRS<Element>) ?? CRS(shape: (y.rows, y.cols), lil: lil)
             switch (lda, ldc) {
             case ((1, let lda), (1, let ldc)):
                 let ldx = max(k, lda)
@@ -492,7 +492,7 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
                 fatalError("not implemented")
             }
         case (.columnMajor, let lil):
-            let ccs = CCS(shape: (y.rows, y.cols), lil: lil)
+            let ccs = (y as? CCS<Element>) ?? CCS(shape: (y.rows, y.cols), lil: lil)
             switch (lda, ldc) {
             case ((1, let lda), (1, let ldc)):
                 let ldx = max(k, lda)

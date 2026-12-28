@@ -18,7 +18,8 @@
 typedef CF_ENUM(char) {
     op_t_N = 'N',
     op_t_T = 'T',
-    op_t_H = 'H'
+    op_t_C = 'C',
+    op_t_H = 'C'
 } op_t;
 //__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
 typedef CF_ENUM(char) {
