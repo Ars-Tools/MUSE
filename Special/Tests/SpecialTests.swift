@@ -9,48 +9,11 @@ import Darwin
 import simd
 import Testing
 import Numerics
+import Integrate
 import Special
 
 @Suite("MUSE.Special Tests")
 struct SpecialTests {
-
-    // MARK: - Gauss–Legendre Quadrature Helper on [-1, 1]
-
-    /// Computes N-point Gauss–Legendre nodes and weights on [-1, 1] via Newton–Raphson on P_N(x).
-    private static func gaussLegendre(order N: Int) -> (nodes: [Float64], weights: [Float64]) {
-        var nodes = [Float64](repeating: 0.0, count: N)
-        var weights = [Float64](repeating: 0.0, count: N)
-        let half = (N + 1) / 2
-        let fn = Float64(N)
-
-        for i in 0..<half {
-            var x = Darwin.cos(.pi * (Float64(i) + 0.75) / (fn + 0.5))
-            var dp = 0.0
-            for _ in 0..<64 {
-                var p0 = 1.0
-                var p1 = x
-                if N >= 2 {
-                    for k in 2...N {
-                        let fk = Float64(k)
-                        let p2 = ((2.0 * fk - 1.0) * x * p1 - (fk - 1.0) * p0) / fk
-                        p0 = p1
-                        p1 = p2
-                    }
-                }
-                // P_N'(x) = N (x P_N(x) - P_{N-1}(x)) / (x^2 - 1)
-                dp = fn * (x * p1 - p0) / (x * x - 1.0)
-                let dx = -p1 / dp
-                x += dx
-                if abs(dx) <= 1e-16 { break }
-            }
-            let w = 2.0 / ((1.0 - x * x) * dp * dp)
-            nodes[i] = -x
-            nodes[N - 1 - i] = x
-            weights[i] = w
-            weights[N - 1 - i] = w
-        }
-        return (nodes, weights)
-    }
 
     // MARK: - 1. Spherical Harmonics Orthonormality over S^2
 
@@ -62,7 +25,9 @@ struct SpecialTests {
         // Exact for polynomial degree <= 2*16 - 1 = 31 (we need 2*L = 12) and azimuth <= 27
         let nZ = 16
         let nPhi = 28
-        let (zNodes, zWeights) = Self.gaussLegendre(order: nZ)
+        let glZ = GaussLegendre(order: nZ)
+        let zNodes = glZ.nodes
+        let zWeights = glZ.weights
         let dPhi = (2.0 * Float64.pi) / Float64(nPhi)
 
         var gramRealNoCS = [Float64](repeating: 0.0, count: count * count)

@@ -12,11 +12,11 @@ let package = Package(
     products: [
 		.library(
 			name: "MUSE.Primitives",
-			targets: ["Numerics", "Dense", "Sparse"]
+			targets: ["Numerics", "Dense", "Sparse", "Geometry"]
 		),
         .library(
             name: "MUSE.Algorithms",
-            targets: ["LinAlg", "Optimise"]
+            targets: ["LinAlg", "Optimise", "Integrate"]
         ),
 		.library(
 			name: "MUSE.Essentials",
@@ -184,6 +184,42 @@ let package = Package(
             ]
 		),
 		.target(
+			name: "Geometry",
+			dependencies: ["Layout", "Numerics", "Dense", "AltVec"],
+			path: "Geometry/Sources",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
+		),
+		.testTarget(
+			name: "GeometryTests",
+			dependencies: ["Geometry", "Dense", "Numerics"],
+			path: "Geometry/Tests",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
+		),
+		.target(
+			name: "Integrate",
+			dependencies: ["Numerics", "Dense", "Geometry", "AltVec", "AMX"],
+			path: "Integrate/Sources",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
+		),
+		.testTarget(
+			name: "IntegrateTests",
+			dependencies: ["Integrate", "Geometry", "Dense", "Numerics", "Special"],
+			path: "Integrate/Tests",
+			cSettings: [
+				.define("ACCELERATE_NEW_LAPACK"),
+				.define("ACCELERATE_LAPACK_ILP64")
+			]
+		),
+		.target(
 			name: "Special",
 			dependencies: ["Numerics", "AltVec", "AMX"],
 			path: "Special/Sources",
@@ -194,7 +230,7 @@ let package = Package(
 		),
 		.testTarget(
 			name: "SpecialTests",
-			dependencies: ["Special", "Numerics"],
+			dependencies: ["Special", "Numerics", "Integrate"],
 			path: "Special/Tests",
 			cSettings: [
 				.define("ACCELERATE_NEW_LAPACK"),
