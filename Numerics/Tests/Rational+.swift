@@ -111,4 +111,41 @@ struct RationalTests {
 		#expect((Float64(x.rounding(denominator: 4, toward: .infinite)) - (Float64(x)*4).rounded(.awayFromZero)/4).magnitude < 1e-5)
 		#expect((Float64(x.rounding(denominator: 4, toward: .nearest)) - (Float64(x)*4).rounded(.toNearestOrEven)/4).magnitude < 1e-5)
 	}
+	@Test
+	func canonicalHashAndNegativeDenominator() {
+		let s128 = Set([
+			Rational128(numerator: 1, denominator: 2),
+			Rational128(numerator: 2, denominator: 4),
+			Rational128(numerator: -3, denominator: -6)
+		])
+		#expect(s128.count == 1)
+
+		let negSet = Set([
+			Rational<Int>(numerator: -1, denominator: 2),
+			Rational<Int>(numerator: 1, denominator: -2),
+			Rational<Int>(numerator: -5, denominator: 10),
+			Rational<Int>(numerator: 5, denominator: -10)
+		])
+		#expect(negSet.count == 1)
+		#expect(Rational<Int>(numerator: 1, denominator: -2) < Rational<Int>(numerator: -1, denominator: 3))
+
+		let zeroSet = Set([
+			Rational64(numerator: 0, denominator: 1),
+			Rational64(numerator: 0, denominator: 7),
+			Rational64(numerator: 0, denominator: -9)
+		])
+		#expect(zeroSet.count == 1)
+
+		let infSet = Set([
+			Rational32(numerator: 1, denominator: 0),
+			Rational32(numerator: 9, denominator: 0)
+		])
+		#expect(infSet.count == 1)
+
+		let s256 = Set([
+			Rational256(numerator: 3, denominator: 9),
+			Rational256(numerator: 1, denominator: 3)
+		])
+		#expect(s256.count == 1)
+	}
 }

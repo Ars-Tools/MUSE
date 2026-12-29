@@ -51,18 +51,49 @@ extension RationalNumber {
 			return false
 		case ((let ln, 0), (let rn, 0)): // Infinites
 			return comparator(ln.signum(), rn.signum())
+		case ((let ln, 0), _):
+			return comparator(ln.signum(), .zero)
+		case (_, (let rn, 0)):
+			return comparator(.zero, rn.signum())
 		case let ((ln, ld), (rn, rd)):
-			let n = gcd(ln, rd)
-			let d = gcd(rn, ld)
-			return comparator(div(ln, n) * div(rd, n) * n, div(rn, d) * div(ld, d) * d)
+			let nMag = gcd(ln.magnitude, rd.magnitude)
+			let dMag = gcd(rn.magnitude, ld.magnitude)
+			let n = IntegerLiteralType(exactly: nMag) ?? 1
+			let d = IntegerLiteralType(exactly: dMag) ?? 1
+			let lhsCross = div(ln, n) * div(rd, n) * n
+			let rhsCross = div(rn, d) * div(ld, d) * d
+			return (ld < .zero) == (rd < .zero)
+				? comparator(lhsCross, rhsCross)
+				: comparator(rhsCross, lhsCross)
 		}
 	}
 }
-// Equatable
+// Equatable & Hashable
 extension RationalNumber {
     @inlinable@inline(__always)@_transparent
 	public static func==(lhs: Self, rhs: Self) -> Bool {
 		comparison(lhs: lhs, rhs: rhs, comparator: ==)
+	}
+    @inlinable
+	public func hash(into hasher: inout Hasher) {
+		if denominator == .zero {
+			if numerator == .zero {
+				hasher.combine(Int8(2))
+			} else {
+				hasher.combine(Int8(3))
+				hasher.combine(numerator < .zero ? Int8(-1) : Int8(1))
+			}
+		} else if numerator == .zero {
+			hasher.combine(Int8(0))
+		} else {
+			let sign: Int8 = (numerator < .zero) == (denominator < .zero) ? 1 : -1
+			let nMag = numerator.magnitude
+			let dMag = denominator.magnitude
+			let g = gcd(nMag, dMag)
+			hasher.combine(sign)
+			hasher.combine(nMag / g)
+			hasher.combine(dMag / g)
+		}
 	}
 }
 // Comparable
