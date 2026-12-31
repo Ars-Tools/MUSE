@@ -167,6 +167,36 @@ void vDSP_sub(complex128_t const*__nonnull const x, intptr_t const incx,
         .imagp = &z->i,
     }, 2 * incz, length);
 }
+// MARK: sub - vs
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_sub(float32_t const*__nonnull const x, intptr_t const incx,
+              float32_t const y,
+              float32_t      *__nonnull const z, intptr_t const incz,
+              intptr_t const length) {
+    vDSP_vsadd(x, incx, (float32_t const[]){-y}, z, incz, (vDSP_Length)length);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_sub(float64_t const*__nonnull const x, intptr_t const incx,
+              float64_t const y,
+              float64_t      *__nonnull const z, intptr_t const incz,
+              intptr_t const length) {
+    vDSP_vsaddD(x, incx, (float64_t const[]){-y}, z, incz, (vDSP_Length)length);
+}
+// MARK: sub - sv
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_sub(float32_t const x,
+              float32_t const*__nonnull const y, intptr_t const incy,
+              float32_t      *__nonnull const z, intptr_t const incz,
+              intptr_t const length) {
+    vDSP_vsmsa(y, incy, (float32_t const[]){-1}, (float32_t const[]){x}, z, incz, (vDSP_Length)length);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_sub(float64_t const x,
+              float64_t const*__nonnull const y, intptr_t const incy,
+              float64_t      *__nonnull const z, intptr_t const incz,
+              intptr_t const length) {
+    vDSP_vsmsaD(y, incy, (float64_t const[]){-1}, (float64_t const[]){x}, z, incz, (vDSP_Length)length);
+}
 // MARK: addsub
 __attribute__((always_inline, overloadable)) static inline
 void vDSP_addsub(float32_t const*__nonnull const x, intptr_t const incx,
@@ -503,6 +533,21 @@ void vDSP_div(complex128_t const*__nonnull const x, intptr_t const incx,
     vDSP_mul(x, incx, libcconj(y), z, incz, length);
     vDSP_div(&x->r, 2 * incx, length_squared(y), &z->r, incz, length);
     vDSP_div(&x->i, 2 * incx, length_squared(y), &z->i, incz, length);
+}
+// MARK: div - sv
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_div(float32_t const x,
+              float32_t const*__nonnull const y, intptr_t const incy,
+              float32_t      *__nonnull const z, intptr_t const incz,
+              intptr_t const length) {
+    vDSP_svdiv((float32_t const[]){x}, y, incy, z, incz, (vDSP_Length)length);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_div(float64_t const x,
+              float64_t const*__nonnull const y, intptr_t const incy,
+              float64_t      *__nonnull const z, intptr_t const incz,
+              intptr_t const length) {
+    vDSP_svdivD((float64_t const[]){x}, y, incy, z, incz, (vDSP_Length)length);
 }
 // MARK: complex-related
 // MARK: conj

@@ -17,6 +17,19 @@ void vDSP_abs(float64_t const*__nonnull const x, intptr_t const incx,
               intptr_t const length) {
     vDSP_vabsD(x, incx, y, incy, length);
 }
+// MARK: nabs
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_nabs(float32_t const*__nonnull const x, intptr_t const incx,
+               float32_t      *__nonnull const y, intptr_t const incy,
+               intptr_t const length) {
+    vDSP_vnabs(x, incx, y, incy, (vDSP_Length)length);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_nabs(float64_t const*__nonnull const x, intptr_t const incx,
+               float64_t      *__nonnull const y, intptr_t const incy,
+               intptr_t const length) {
+    vDSP_vnabsD(x, incx, y, incy, (vDSP_Length)length);
+}
 // MARK: zabs
 __attribute__((always_inline, overloadable)) static inline
 void vDSP_abs(complex64_t const*__nonnull const x, intptr_t const incx,

@@ -10,6 +10,7 @@ module MKL {
     header "mkl+geometry.h"
     header "mkl+fma.h"
     header "mkl+gen.h"
+    header "mkl+dsp.h"
     export *
 }
 module BLAS {
