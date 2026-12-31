@@ -45,13 +45,24 @@ func shuffle<K: RandomAccessCollection<Int>,
 where
 K.Index == Int,
 S.Index == Int {
-    let s = stride.sorted()
-    let i = s.compactMap(stride.firstIndex(of:))
-    let j = stride.compactMap(s.firstIndex(of:))
-    let k = i.map { shape[$0] }
-    let t = k.dropLast().reduce(into: Array(arrayLiteral: 1)) { $0.append($0.last.unsafelyUnwrapped &* $1) }
-    let n = j.map { t[$0] }
-    return (Array(zip(k, s)), n, zip(n, shape).reduce(1) { max($0, $1.0 &* $1.1) })
+    let nAxes = min(shape.count, stride.count)
+    guard nAxes > 0 else { return ([], [], 1) }
+    let indexed = (0..<nAxes).map { idx in
+        (orig: idx, sh: shape[shape.startIndex + idx], st: stride[stride.startIndex + idx])
+    }.sorted { lhs, rhs in
+        lhs.st != rhs.st ? (lhs.st < rhs.st) : (lhs.orig < rhs.orig)
+    }
+    let t = indexed.dropLast().reduce(into: Array(arrayLiteral: 1)) {
+        $0.append($0.last.unsafelyUnwrapped &* $1.sh)
+    }
+    var n = Array<Int>(repeating: 1, count: nAxes)
+    for (sortedPos, item) in indexed.enumerated() {
+        n[item.orig] = t[sortedPos]
+    }
+    let cap = (0..<nAxes).reduce(1) { acc, idx in
+        max(acc, n[idx] &* shape[shape.startIndex + idx])
+    }
+    return (indexed.map { ($0.sh, $0.st) }, n, cap)
 }
 // ((n, k), ldb, ldc, ks, MemoryOffset)
 @inlinable@inline(__always)@_transparent

@@ -14,9 +14,9 @@ extension Matrix where Element: Numeric {
         public typealias V = Vector<Element>.DOK
         public let rows: Int
         public let cols: Int
-        @usableFromInline private(set) var rowIndex: Array<Int32>
-        @usableFromInline private(set) var colIndex: Array<Int32>
-        @usableFromInline private(set) var valArray: Array<Element>
+        @usableFromInline var rowIndex: Array<Int32>
+        @usableFromInline var colIndex: Array<Int32>
+        @usableFromInline var valArray: Array<Element>
     }
 }
 extension Matrix.COO {
@@ -148,7 +148,7 @@ extension Matrix.COO: MutableSparseMatrix {
             let col = col.relative(to: 0..<cols)
             return.init(shape: (row.count, col.count), indices.enumerated().compactMap {
                 switch $1 {
-                case (row, col), (row.lowerBound, col.lowerBound):
+                case (row, col):
                     .some((SIMD2<Int>(.init(rowIndex[$0]), .init(colIndex[$0])) &- SIMD2<Int>(row.lowerBound, col.lowerBound), valArray[$0]))
                 default:
                     .none

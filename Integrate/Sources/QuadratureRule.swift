@@ -2,7 +2,7 @@
 //  QuadratureRule.swift
 //  MUSE — Core 1D/2D/3D Quadrature Rule Containers, BLAS/SIMD Reductions, and Legendre Polynomials
 //
-import Accelerate
+import AltVec
 import func BLAS.dot
 import func BLAS.gemv
 import Numerics
@@ -29,17 +29,13 @@ extension Float32: QuadratureReal {
         let n = nodes.count
         if out.count != n { out = Array<Float32>(repeating: 0, count: n) }
         guard n > 0 else { return }
-        var hs = halfSpan
-        var mid = midpoint
-        vDSP_vsmsa(nodes, 1, &hs, &mid, &out, 1, vDSP_Length(n))
+        Float32.FMA(x: nodes, inc: 1, scalarY: halfSpan, scalarZ: midpoint, w: &out, inc: 1, length: n)
     }
 
     @inlinable
     public static func affineMapBuffer(nodes: UnsafePointer<Float32>, count: Int, halfSpan: Float32, midpoint: Float32, into out: UnsafeMutablePointer<Float32>) {
         guard count > 0 else { return }
-        var hs = halfSpan
-        var mid = midpoint
-        vDSP_vsmsa(nodes, 1, &hs, &mid, out, 1, vDSP_Length(count))
+        Float32.FMA(x: nodes, inc: 1, scalarY: halfSpan, scalarZ: midpoint, w: out, inc: 1, length: count)
     }
 
     @inlinable
@@ -69,17 +65,13 @@ extension Float64: QuadratureReal {
         let n = nodes.count
         if out.count != n { out = Array<Float64>(repeating: 0, count: n) }
         guard n > 0 else { return }
-        var hs = halfSpan
-        var mid = midpoint
-        vDSP_vsmsaD(nodes, 1, &hs, &mid, &out, 1, vDSP_Length(n))
+        Float64.FMA(x: nodes, inc: 1, scalarY: halfSpan, scalarZ: midpoint, w: &out, inc: 1, length: n)
     }
 
     @inlinable
     public static func affineMapBuffer(nodes: UnsafePointer<Float64>, count: Int, halfSpan: Float64, midpoint: Float64, into out: UnsafeMutablePointer<Float64>) {
         guard count > 0 else { return }
-        var hs = halfSpan
-        var mid = midpoint
-        vDSP_vsmsaD(nodes, 1, &hs, &mid, out, 1, vDSP_Length(count))
+        Float64.FMA(x: nodes, inc: 1, scalarY: halfSpan, scalarZ: midpoint, w: out, inc: 1, length: count)
     }
 
     @inlinable

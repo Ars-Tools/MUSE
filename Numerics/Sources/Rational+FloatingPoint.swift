@@ -12,61 +12,102 @@ extension BinaryFloatingPoint {
 	}
 }
 extension RationalNumber {
-    @inlinable@inline(__always)@_transparent // farey seq
-	public init<Real: BinaryFloatingPoint>(_ χ: Real, error ε: Real = Real.ulpOfOne.squareRoot(), limit N: IntegerLiteralType = 1 << ( Real.significandBitCount / 2 )) {
+    @inlinable@inline(__always)@_transparent
+	public init<Real: BinaryFloatingPoint>(
+		_ χ: Real,
+		error ε: Real = Real.ulpOfOne.squareRoot(),
+		limit N: IntegerLiteralType = (1 as IntegerLiteralType) << Swift.min(Real.significandBitCount / 2, Swift.max(0, (0 as IntegerLiteralType).bitWidth - 3))
+	) {
+		if χ.isNaN {
+			self.init(numerator: .zero, denominator: .zero)
+			return
+		}
+		if χ.isInfinite {
+			self.init(numerator: χ.sign == .minus ? (.zero - 1) : 1, denominator: .zero)
+			return
+		}
+		if χ == .zero {
+			self.init(numerator: .zero, denominator: 1)
+			return
+		}
 		let (i, f) = switch modf(χ) {
 		case ((let i, let f)) where f.isLess(than: .zero):
 			(i - 1, f + 1)
 		case let χ:
 			χ
 		}
-		let p = sequence(state: ((0, 1), (1, 0)) as ((IntegerLiteralType, IntegerLiteralType), (IntegerLiteralType, IntegerLiteralType))) { state in
-			switch state.0.1 + state.1.1 < N ? f * Real(state.0.1 + state.1.1) - Real(state.0.0 + state.1.0) : 0 {
-			case ( ε)...:
-				state.0.0 += state.1.0
-				state.0.1 += state.1.1
-				return.some(state)
-			case ...(-ε):
-				state.1.0 += state.0.0
-				state.1.1 += state.0.1
-				return.some(state)
-			default: // nan, inf, et al
-				return.none
-			}
-		}.suffix(1).last ?? ((0, 0), (0, 0)) as ((IntegerLiteralType, IntegerLiteralType), (IntegerLiteralType, IntegerLiteralType))
-		let (numerator, denominator) = switch p {
-		case((let a, let b), (let c, let d)) where b + d <= N:
-			(a + c + .init(i) * ( b + d ), b + d)
-		case(let q, (let c, let d)) where q.1 < d:
-			(c + .init(i) * d, d)
-		case((let a, let b), let q) where q.1 < b:
-			(a + .init(i) * b, b)
-		case((let a, let b), (let c, let d)):
-			(( a + c + .init(i) * ( b + d ) ) / 2, ( b + d ) / 2)
+		guard let intPart = IntegerLiteralType(exactly: i) else {
+			self.init(numerator: χ.sign == .minus ? (.zero - 1) : 1, denominator: .zero)
+			return
 		}
-		self.init(numerator: numerator, denominator: denominator)
+		let maxSafeBits = Swift.max(1, (0 as IntegerLiteralType).bitWidth - 2)
+		let usedIntBits = i == .zero ? 0 : Swift.max(0, Int(i.exponent) + 1)
+		let availDenomBits = Swift.max(0, maxSafeBits - usedIntBits)
+		let safeCap: IntegerLiteralType = availDenomBits > 0 ? ((1 as IntegerLiteralType) << availDenomBits) : 1
+		let effN = Swift.max(1 as IntegerLiteralType, Swift.min(N, safeCap))
+
+		var p0: IntegerLiteralType = 1
+		var q0: IntegerLiteralType = 0
+		var p1: IntegerLiteralType = 0
+		var q1: IntegerLiteralType = 1
+		var rem = f
+		while (f * Real(q1) - Real(p1)).magnitude >= ε && rem > .zero {
+			let inv = 1 / rem
+			let maxStep = (effN - q0) / q1
+			if maxStep <= .zero { break }
+			let aFloor = inv.rounded(.down)
+			if aFloor >= Real(maxStep) {
+				let pSemi = maxStep * p1 + p0
+				let qSemi = maxStep * q1 + q0
+				if (f - Real(pSemi) / Real(qSemi)).magnitude < (f - Real(p1) / Real(q1)).magnitude {
+					p1 = pSemi
+					q1 = qSemi
+				}
+				break
+			}
+			guard let a = IntegerLiteralType(exactly: aFloor), a > .zero else { break }
+			let p2 = a * p1 + p0
+			let q2 = a * q1 + q0
+			p0 = p1
+			q0 = q1
+			p1 = p2
+			q1 = q2
+			rem = inv - aFloor
+		}
+		self.init(numerator: p1 + intPart * q1, denominator: q1)
 	}
 }
 extension RationalNumber where IntegerLiteralType: SignedInteger {
 	/*
-	 NOTE: IEEE754 numbers are at least finite termed continued fractions.
-	 it is of course unclear whether the bitwidth is sufficient
-	 Use farey method (above one) or manually specify termination to expand continued fraction
-	 like SomeRational.init(continuedFraction: FLP_VALUE.continuedFractionSequence().prefix(LIMIT))
+	 NOTE: IEEE754 numbers are finite-termed continued fractions.
+	 Safely guards zero, NaN, infinity, and exponents exceeding IntegerLiteralType's bit-width.
 	 */
     @inlinable@inline(__always)@_transparent
 	public init(floatLiteral value: FloatLiteralType) {
-		self = switch (value.sign, value.exponent) {
-		case (.plus, 0...):
-			Self(numerator:  1 << value.exponent, denominator:  1) * Self(continuedFraction: value.significand.continuedFractionSequence())
-		case (.minus, 0...):
-			Self(numerator:  1 << value.exponent, denominator: -1) * Self(continuedFraction: value.significand.continuedFractionSequence())
-		case (.plus, ...0):
-			Self(numerator:  1, denominator: 1 << -value.exponent) * Self(continuedFraction: value.significand.continuedFractionSequence())
-		case (.minus, ...0):
-			Self(numerator: -1, denominator: 1 << -value.exponent) * Self(continuedFraction: value.significand.continuedFractionSequence())
-		default:
-			Self(numerator: 0, denominator: 0)
+		if value.isNaN {
+			self = Self(numerator: .zero, denominator: .zero)
+			return
+		}
+		if value.isInfinite {
+			self = Self(numerator: value.sign == .minus ? -1 : 1, denominator: .zero)
+			return
+		}
+		if value == .zero {
+			self = Self(numerator: .zero, denominator: 1)
+			return
+		}
+		let maxShift = (MemoryLayout<IntegerLiteralType>.size * 8) - 2
+		let exp = value.exponent
+		if exp >= 0 && exp <= maxShift {
+			let scale = IntegerLiteralType(1) << exp
+			let cf = Self(continuedFraction: value.significand.continuedFractionSequence())
+			self = Self(numerator: value.sign == .minus ? -scale : scale, denominator: 1) * cf
+		} else if exp < 0 && -exp <= maxShift {
+			let scale = IntegerLiteralType(1) << (-exp)
+			let cf = Self(continuedFraction: value.significand.continuedFractionSequence())
+			self = Self(numerator: value.sign == .minus ? -1 : 1, denominator: scale) * cf
+		} else {
+			self = Self(value)
 		}
 	}
 }

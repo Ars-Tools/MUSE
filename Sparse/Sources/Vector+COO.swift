@@ -42,9 +42,9 @@ extension Vector.COV: SparseVector {
         }.map(\.1) ?? .zero
     }
     @usableFromInline
-    package subscript(bounds: some RangeExpression<Int>) -> Vector.COV<LazyMapSequence<LazyFilterSequence<LazyMapSequence<COO, Optional<(Int, Element)>>>, (Int, Element)>> {
+    package subscript(bounds: some RangeExpression<Int>) -> Vector.COV<Array<(Int, Element)>> {
         let bounds = bounds.relative(to: 0..<count)
-        return.init(count: bounds.count, coo: coo.lazy.compactMap {
+        return .init(count: bounds.count, coo: coo.compactMap {
             switch ($0, $1) {
             case (bounds, .zero):
                     .none

@@ -103,7 +103,7 @@ extension Matrix.CRS: MutableSparseMatrix {
         get {
             let col = col.relative(to: 0..<cols)
             return.init(count: col.count, store: .init(uniqueKeysWithValues: coo(at: row).compactMap {
-                (col ~= $0 || col.lowerBound == $0) && $1 != .zero ? .some(($0 &- col.lowerBound, $1)) : .none
+                (col ~= $0) && $1 != .zero ? .some(($0 &- col.lowerBound, $1)) : .none
             }))
         }
         set {
@@ -143,10 +143,12 @@ extension Matrix.CRS: MutableSparseMatrix {
         get {
             let row = row.relative(to: 0..<rows)
             let col = col.relative(to: 0..<cols)
-            let val = row.lowerBound..<max(row.lowerBound &+ 1, row.upperBound)
-            return.init(shape: (row.count, col.count), val.enumerated().lazy.flatMap { idx, row in
+            if row.isEmpty || col.isEmpty {
+                return .init(rows: row.count, cols: col.count, rowStart: .init(repeating: 0, count: max(2, row.count + 1)), colIndex: [], valArray: [])
+            }
+            return.init(shape: (row.count, col.count), row.enumerated().lazy.flatMap { idx, row in
                 coo(at: row).lazy.compactMap {
-                    (col ~= $0 || col.lowerBound == $0) && $1 != .zero ? .some((SIMD2(idx, $0 - col.lowerBound), $1)) : .none
+                    (col ~= $0) && $1 != .zero ? .some((SIMD2(idx, $0 - col.lowerBound), $1)) : .none
                 }
             })
         }

@@ -37,6 +37,9 @@ extension RationalNumber {
 	}
     @inlinable@inline(__always)@_transparent
 	public func roundingIfNeeded(denominator limit: IntegerLiteralType, toward: RoundingToward = .zero) -> Self {
-		denominator < limit ? self : rounding(denominator: limit, toward: toward)
+		let (_, d) = factor
+		guard d != .zero else { return self }
+		let normD = d < .zero ? (.zero - d) : d
+		return normD <= limit ? self : rounding(denominator: limit, toward: toward)
 	}
 }

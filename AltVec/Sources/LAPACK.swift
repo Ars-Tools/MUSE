@@ -147,12 +147,13 @@ extension Complex64: LAPACKElement {
     public static func GETRI(n: Int,
                              a: UnsafeMutablePointer<Self>, ld: Int,
                              p: UnsafePointer<Int>) -> Int {
-        switch getri(n, a.pointer(to: \.rawValue).unsafelyUnwrapped, ld, p, .none, -1) {
+        let rawA = UnsafeMutablePointer<RawValue>(mutating: a.pointer(to: \.rawValue).unsafelyUnwrapped)
+        switch getri(n, rawA, ld, p, .none, -1) {
         case let info:
-            info < 0 ? info :
+            return info < 0 ? info :
             withUnsafeTemporaryAllocation(of: RawValue.self, capacity: info) {
                 getri(n,
-                      a.pointer(to: \.rawValue).unsafelyUnwrapped, ld,
+                      rawA, ld,
                       p,
                       $0.baseAddress.unsafelyUnwrapped, $0.count)
             }
@@ -201,12 +202,13 @@ extension Complex128: LAPACKElement {
     public static func GETRI(n: Int,
                              a: UnsafeMutablePointer<Self>, ld: Int,
                              p: UnsafePointer<Int>) -> Int {
-        switch getri(n, a.pointer(to: \.rawValue).unsafelyUnwrapped, ld, p, .none, -1) {
+        let rawA = UnsafeMutablePointer<RawValue>(mutating: a.pointer(to: \.rawValue).unsafelyUnwrapped)
+        switch getri(n, rawA, ld, p, .none, -1) {
         case let info:
-            info < 0 ? info :
+            return info < 0 ? info :
             withUnsafeTemporaryAllocation(of: RawValue.self, capacity: info) {
                 getri(n,
-                      a.pointer(to: \.rawValue).unsafelyUnwrapped, ld,
+                      rawA, ld,
                       p,
                       $0.baseAddress.unsafelyUnwrapped, $0.count)
             }

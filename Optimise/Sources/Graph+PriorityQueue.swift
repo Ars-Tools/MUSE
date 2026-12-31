@@ -9,9 +9,9 @@ extension Graph {
     @usableFromInline
     struct PriorityQueue<Score: Comparable, Element> {
         @usableFromInline
-        private(set) var sorted: Array<Array<(Score, Element)>>
+        var sorted: Array<Array<(Score, Element)>>
         @usableFromInline
-        private(set) var unscented: Array<(Score, Element)>
+        var unscented: Array<(Score, Element)>
     }
 }
 extension Graph.PriorityQueue {

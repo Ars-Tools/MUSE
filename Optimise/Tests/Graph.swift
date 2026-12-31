@@ -69,6 +69,45 @@ struct GraphTestCases {
 		#expect(e["s", default: .init()].reduce(0) { $0 + $1.value } == 4)
 		#expect(e.reduce(0) { $0 + $1.value.filter { $0.key == "t" }.reduce(0) { $0 + $1.1 } } == 4)
 	}
+	@Test
+	func listReverseMapAndMinCostFlowEdgeCases() {
+		let list = Graph.List(1).appending(2).appending(3)
+		#expect(list.forward(map: { $0 * 10 }) == [10, 20, 30])
+		#expect(list.reverse(map: { $0 * 10 }) == [30, 20, 10])
+
+		// Unreachable target must terminate cleanly with partial/empty flow instead of infinite loop
+		let unreachable = Graph.SuccessiveShortestPath(source: 0, target: 3, demand: 5, weight: [
+			0: [1: (2, 1)],
+			2: [3: (2, 1)],
+		])
+		#expect(unreachable.isEmpty)
+
+		// Antiparallel arcs (a -> b and b -> a) with distinct costs and capacities
+		let anti = Graph.SuccessiveShortestPath(source: "s", target: "t", demand: 3, weight: [
+			"s": ["a": (2, 1), "b": (2, 1)],
+			"a": ["b": (2, 1), "t": (1, 10)],
+			"b": ["a": (2, 5), "t": (3, 1)],
+		])
+		let totalOut = anti["s", default: [:]].values.reduce(0, +)
+		#expect(totalOut == 3)
+		// Optimal sends 2 along s->b->t (cost 4) and 1 along s->a->b->t (cost 3) rather than a->t (cost 11)
+		#expect(anti["a"]?["b"] == 1)
+		#expect(anti["b"]?["t"] == 3)
+
+		// Negative-cost bipartite assignment must match brute-force optimum
+		let negTable = MatBuf<Int>(rows: [
+			[-10,  -2,   5,  -1],
+			[ -3, -20,  -4,   2],
+			[  4,  -1, -15,  -8],
+			[ -9,   3,  -2, -12],
+		])
+		let match = Graph.Match(table: negTable)
+		let brute = Graph.bruteforceAssignment(table: negTable)
+		let matchCost = match.reduce(0) { $0 + negTable[$1.x, $1.y] }
+		let bruteCost = brute.reduce(0) { $0 + negTable[$1.x, $1.y] }
+		#expect(match.count == 4)
+		#expect(matchCost == bruteCost)
+	}
     @Test(arguments: [2, 4, 6, 8, 10, 12])
     func minimumWeightPairing(n: Int) {
         for _ in 0..<16 {

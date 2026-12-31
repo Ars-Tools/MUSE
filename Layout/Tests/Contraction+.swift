@@ -71,4 +71,19 @@ struct ContractionTests {
         #expect(layout == [1, 5])
         #expect(offset == [.zero])
     }
+    @Test
+    func duplicateStridesAndSliceStartIndex() {
+        // Shape [3, 1, 4] in column-major has strides [1, 3, 3] (duplicate stride 3 on axes 1 and 2!)
+        let (sortedPairs, shifts, cap) = shuffle(shape: [3, 1, 4], stride: [1, 3, 3])
+        #expect(sortedPairs.map(\.0) == [3, 1, 4])
+        #expect(shifts == [1, 3, 3])
+        #expect(cap == 12)
+
+        // Broadcast stride [0, 0, 1] and non-zero startIndex ArraySlice
+        let fullShape = [99, 2, 1, 5]
+        let fullStride = [99, 0, 0, 1]
+        let (_, sliceShifts, sliceCap) = shuffle(shape: fullShape.dropFirst(), stride: fullStride.dropFirst())
+        #expect(sliceShifts == [1, 2, 2])
+        #expect(sliceCap == 10)
+    }
 }

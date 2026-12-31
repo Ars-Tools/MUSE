@@ -50,6 +50,11 @@ extension Float32: SparseSolverCompatibleElement {
     @inlinable@_transparent public static func randomUnit(state: inout UInt64) -> Float32 {
         Float32(splitMix64Next(&state))
     }
+    @inlinable@_transparent public static func fillRandomUnit(state: inout UInt64, dst: UnsafeMutablePointer<Float32>, count: Int) {
+        guard count > 0 else { return }
+        Float32.FillUniform01(state: &state, result: dst, inc: 1, length: count)
+        Float32.FMA(x: dst, inc: 1, scalarY: 2, scalarZ: -1, w: dst, inc: 1, length: count)
+    }
 
     @inlinable@_transparent
     public static func hermitianInner(n: Int, x: UnsafePointer<Float32>, y: UnsafePointer<Float32>) -> Float32 {
@@ -157,11 +162,7 @@ extension Float32: SparseSolverCompatibleElement {
                                      symmetry: SparseSymmetry,
                                      opA: Op) -> SparseOpaqueFactorization {
         let attr = makeRealSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructure(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructure(rowCount: .init(m), columnCount: .init(n),
                                               columnStarts: .init(mutating: colStart),
                                               rowIndices: .init(mutating: rowIndex),
                                               attributes: attr, blockSize: 1)
@@ -246,11 +247,7 @@ extension Float32: SparseSolverCompatibleElement {
                                       symmetry: SparseSymmetry,
                                       op: Op) -> SparseOpaquePreconditioner {
         let attr = makeRealSparseAttributes(symmetry: symmetry, op: op)
-        let (rc, cc) = switch (symmetry, op) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructure(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructure(rowCount: .init(m), columnCount: .init(n),
                                               columnStarts: .init(mutating: colStart),
                                               rowIndices: .init(mutating: rowIndex),
                                               attributes: attr, blockSize: 1)
@@ -270,28 +267,28 @@ extension Float32: SparseSolverCompatibleElement {
                              Y: UnsafePointer<Float32>, ldY: Int, opY: Op,
                              X: UnsafeMutablePointer<Float32>, ldX: Int, opX: Op) -> SparseIterativeStatus_t {
         let attr = makeRealSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructure(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructure(rowCount: .init(m), columnCount: .init(n),
                                               columnStarts: .init(mutating: colStart),
                                               rowIndices: .init(mutating: rowIndex),
                                               attributes: attr, blockSize: 1)
+        let (rhsRows, solRows) = switch (symmetry, opA) {
+        case (.ordinary, .T), (.ordinary, .C): (n, m)
+        default: (m, n)
+        }
         let y = switch opY {
         case .T, .C:
-            DenseMatrix_Float(rowCount: .init(k), columnCount: .init(m), columnStride: .init(ldY),
+            DenseMatrix_Float(rowCount: .init(k), columnCount: .init(rhsRows), columnStride: .init(ldY),
                               attributes: .init().t, data: .init(mutating: Y))
         case .N:
-            DenseMatrix_Float(rowCount: .init(m), columnCount: .init(k), columnStride: .init(ldY),
+            DenseMatrix_Float(rowCount: .init(rhsRows), columnCount: .init(k), columnStride: .init(ldY),
                               attributes: .init(), data: .init(mutating: Y))
         }
         let x = switch opX {
         case .T, .C:
-            DenseMatrix_Float(rowCount: .init(k), columnCount: .init(n), columnStride: .init(ldX),
+            DenseMatrix_Float(rowCount: .init(k), columnCount: .init(solRows), columnStride: .init(ldX),
                               attributes: .init().t, data: X)
         case .N:
-            DenseMatrix_Float(rowCount: .init(n), columnCount: .init(k), columnStride: .init(ldX),
+            DenseMatrix_Float(rowCount: .init(solRows), columnCount: .init(k), columnStride: .init(ldX),
                               attributes: .init(), data: X)
         }
         return SparseSolve(method, SparseMatrix_Float(structure: structure, data: .init(mutating: valArray)), y, x, preconditioner)
@@ -338,6 +335,11 @@ extension Float64: SparseSolverCompatibleElement {
     @inlinable@_transparent public static func fromReal(_ r: Float64) -> Float64 { r }
     @inlinable@_transparent public static func randomUnit(state: inout UInt64) -> Float64 {
         splitMix64Next(&state)
+    }
+    @inlinable@_transparent public static func fillRandomUnit(state: inout UInt64, dst: UnsafeMutablePointer<Float64>, count: Int) {
+        guard count > 0 else { return }
+        Float64.FillUniform01(state: &state, result: dst, inc: 1, length: count)
+        Float64.FMA(x: dst, inc: 1, scalarY: 2, scalarZ: -1, w: dst, inc: 1, length: count)
     }
 
     @inlinable@_transparent
@@ -446,11 +448,7 @@ extension Float64: SparseSolverCompatibleElement {
                                      symmetry: SparseSymmetry,
                                      opA: Op) -> SparseOpaqueFactorization {
         let attr = makeRealSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructure(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructure(rowCount: .init(m), columnCount: .init(n),
                                               columnStarts: .init(mutating: colStart),
                                               rowIndices: .init(mutating: rowIndex),
                                               attributes: attr, blockSize: 1)
@@ -535,11 +533,7 @@ extension Float64: SparseSolverCompatibleElement {
                                       symmetry: SparseSymmetry,
                                       op: Op) -> SparseOpaquePreconditioner {
         let attr = makeRealSparseAttributes(symmetry: symmetry, op: op)
-        let (rc, cc) = switch (symmetry, op) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructure(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructure(rowCount: .init(m), columnCount: .init(n),
                                               columnStarts: .init(mutating: colStart),
                                               rowIndices: .init(mutating: rowIndex),
                                               attributes: attr, blockSize: 1)
@@ -559,28 +553,28 @@ extension Float64: SparseSolverCompatibleElement {
                              Y: UnsafePointer<Float64>, ldY: Int, opY: Op,
                              X: UnsafeMutablePointer<Float64>, ldX: Int, opX: Op) -> SparseIterativeStatus_t {
         let attr = makeRealSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructure(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructure(rowCount: .init(m), columnCount: .init(n),
                                               columnStarts: .init(mutating: colStart),
                                               rowIndices: .init(mutating: rowIndex),
                                               attributes: attr, blockSize: 1)
+        let (rhsRows, solRows) = switch (symmetry, opA) {
+        case (.ordinary, .T), (.ordinary, .C): (n, m)
+        default: (m, n)
+        }
         let y = switch opY {
         case .T, .C:
-            DenseMatrix_Double(rowCount: .init(k), columnCount: .init(m), columnStride: .init(ldY),
+            DenseMatrix_Double(rowCount: .init(k), columnCount: .init(rhsRows), columnStride: .init(ldY),
                                attributes: .init().t, data: .init(mutating: Y))
         case .N:
-            DenseMatrix_Double(rowCount: .init(m), columnCount: .init(k), columnStride: .init(ldY),
+            DenseMatrix_Double(rowCount: .init(rhsRows), columnCount: .init(k), columnStride: .init(ldY),
                                attributes: .init(), data: .init(mutating: Y))
         }
         let x = switch opX {
         case .T, .C:
-            DenseMatrix_Double(rowCount: .init(k), columnCount: .init(n), columnStride: .init(ldX),
+            DenseMatrix_Double(rowCount: .init(k), columnCount: .init(solRows), columnStride: .init(ldX),
                                attributes: .init().t, data: X)
         case .N:
-            DenseMatrix_Double(rowCount: .init(n), columnCount: .init(k), columnStride: .init(ldX),
+            DenseMatrix_Double(rowCount: .init(solRows), columnCount: .init(k), columnStride: .init(ldX),
                                attributes: .init(), data: X)
         }
         return SparseSolve(method, SparseMatrix_Double(structure: structure, data: .init(mutating: valArray)), y, x, preconditioner)

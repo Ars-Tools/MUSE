@@ -48,6 +48,12 @@ extension Float32: BLASElement {
         scal(n, α, x, inc)
     }
     @inlinable@inline(__always)@_transparent
+    public static func Scale(n: Int,
+                             α: Self,
+                             x: UnsafeMutablePointer<Self>, ldx: Int) {
+        scal(n, α, x, ldx)
+    }
+    @inlinable@inline(__always)@_transparent
     public static func Inner(n: Int,
                              x: UnsafePointer<Self>, inc incx: Int,
                              y: UnsafePointer<Self>, inc incy: Int) -> Self {
@@ -103,6 +109,12 @@ extension Float64: BLASElement {
     @inlinable@inline(__always)@_transparent
     public static func Norm(n: Int, x: UnsafePointer<Self>, inc: Int) -> Magnitude {
         nrm2(n, x, inc)
+    }
+    @inlinable@inline(__always)@_transparent
+    public static func Scale(n: Int,
+                             α: Self,
+                             x: UnsafeMutablePointer<Self>, inc: Int) {
+        scal(n, α, x, inc)
     }
     @inlinable@inline(__always)@_transparent
     public static func Scale(n: Int,

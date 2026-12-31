@@ -103,7 +103,7 @@ extension Buffer.Matrix: MutableTensor & MutableMatrix where Storage: MutableCol
         }
         set {
             for (offset, element) in col.relative(to: 0..<cols).enumerated() {
-                store[store.startIndex.advanced(by: element * ldc)] = newValue[offset]
+                store[store.startIndex.advanced(by: row * ldr + element * ldc)] = newValue[offset]
             }
         }
     }
@@ -116,7 +116,7 @@ extension Buffer.Matrix: MutableTensor & MutableMatrix where Storage: MutableCol
         }
         set {
             for (offset, element) in row.relative(to: 0..<rows).enumerated() {
-                store[store.startIndex.advanced(by: element * ldr)] = newValue[offset]
+                store[store.startIndex.advanced(by: element * ldr + col * ldc)] = newValue[offset]
             }
         }
     }

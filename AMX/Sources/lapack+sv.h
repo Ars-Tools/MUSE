@@ -7,11 +7,12 @@
 #include"module.h"
 // MARK: gesv
 __attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
-__LAPACK_int const gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        float32_t      *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
-                        __LAPACK_int      *__nonnull ipiv,
-                        float32_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
+__LAPACK_int gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  float32_t      *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
+                  __LAPACK_int   *__nonnull ipiv,
+                  float32_t      *__nonnull const B, __LAPACK_int const ldB) {
+    (void)opA;
+    __LAPACK_int info = 0;
     sgesv_(&n, &nrhs,
            A, &ldA,
            ipiv,
@@ -20,11 +21,12 @@ __LAPACK_int const gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
     return info;
 }
 __attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
-__LAPACK_int const gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        float64_t      *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
-                        __LAPACK_int      *__nonnull ipiv,
-                        float64_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
+__LAPACK_int gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  float64_t      *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
+                  __LAPACK_int   *__nonnull ipiv,
+                  float64_t      *__nonnull const B, __LAPACK_int const ldB) {
+    (void)opA;
+    __LAPACK_int info = 0;
     dgesv_(&n, &nrhs,
            A, &ldA,
            ipiv,
@@ -33,38 +35,40 @@ __LAPACK_int const gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
     return info;
 }
 __attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
-__LAPACK_int const gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        complex64_t      *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
-                        __LAPACK_int      *__nonnull ipiv,
-                        complex64_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
+__LAPACK_int gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  complex64_t    *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
+                  __LAPACK_int   *__nonnull ipiv,
+                  complex64_t    *__nonnull const B, __LAPACK_int const ldB) {
+    (void)opA;
+    __LAPACK_int info = 0;
     cgesv_(&n, &nrhs,
-           A, &ldA,
+           (__LAPACK_float_complex *)A, &ldA,
            ipiv,
-           B, &ldB,
+           (__LAPACK_float_complex *)B, &ldB,
            &info);
     return info;
 }
 __attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
-__LAPACK_int const gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        complex128_t      *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
-                        __LAPACK_int      *__nonnull ipiv,
-                        complex128_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
+__LAPACK_int gesv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  complex128_t   *__nonnull const A, __LAPACK_int const ldA, op_t const opA,
+                  __LAPACK_int   *__nonnull ipiv,
+                  complex128_t   *__nonnull const B, __LAPACK_int const ldB) {
+    (void)opA;
+    __LAPACK_int info = 0;
     zgesv_(&n, &nrhs,
-           A, &ldA,
+           (__LAPACK_double_complex *)A, &ldA,
            ipiv,
-           B, &ldB,
+           (__LAPACK_double_complex *)B, &ldB,
            &info);
     return info;
 }
 // MARK: posv
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const posv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        float32_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                        float32_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    sposv_(&uploA,
+__LAPACK_int posv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  float32_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                  float32_t      *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    sposv_((const char *)&uploA,
            &n, &nrhs,
            A, &ldA,
            B, &ldB,
@@ -72,11 +76,11 @@ __LAPACK_int const posv(__LAPACK_int const n, __LAPACK_int const nrhs,
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const posv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        float64_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                        float64_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    dposv_(&uploA,
+__LAPACK_int posv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  float64_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                  float64_t      *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    dposv_((const char *)&uploA,
            &n, &nrhs,
            A, &ldA,
            B, &ldB,
@@ -84,60 +88,60 @@ __LAPACK_int const posv(__LAPACK_int const n, __LAPACK_int const nrhs,
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const posv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        complex64_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                        complex64_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    cposv_(&uploA,
+__LAPACK_int posv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  complex64_t    *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                  complex64_t    *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    cposv_((const char *)&uploA,
            &n, &nrhs,
-           A, &ldA,
-           B, &ldB,
+           (__LAPACK_float_complex *)A, &ldA,
+           (__LAPACK_float_complex *)B, &ldB,
            &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const posv(__LAPACK_int const n, __LAPACK_int const nrhs,
-                        complex128_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                        complex128_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    zposv_(&uploA,
+__LAPACK_int posv(__LAPACK_int const n, __LAPACK_int const nrhs,
+                  complex128_t   *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                  complex128_t   *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    zposv_((const char *)&uploA,
            &n, &nrhs,
-           A, &ldA,
-           B, &ldB,
+           (__LAPACK_double_complex *)A, &ldA,
+           (__LAPACK_double_complex *)B, &ldB,
            &info);
     return info;
 }
 // MARK: POTRF & POTRS
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrf(__LAPACK_int const n, float32_t    *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    spotrf_(&uploA, &n, A, &ldA, &info);
+__LAPACK_int potrf(__LAPACK_int const n, float32_t    *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    spotrf_((const char *)&uploA, &n, A, &ldA, &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrf(__LAPACK_int const n, float64_t    *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    dpotrf_(&uploA, &n, A, &ldA, &info);
+__LAPACK_int potrf(__LAPACK_int const n, float64_t    *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    dpotrf_((const char *)&uploA, &n, A, &ldA, &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrf(__LAPACK_int const n, complex64_t  *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    cpotrf_(&uploA, &n, A, &ldA, &info);
+__LAPACK_int potrf(__LAPACK_int const n, complex64_t  *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    cpotrf_((const char *)&uploA, &n, (__LAPACK_float_complex *)A, &ldA, &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrf(__LAPACK_int const n, complex128_t *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    zpotrf_(&uploA, &n, A, &ldA, &info);
+__LAPACK_int potrf(__LAPACK_int const n, complex128_t *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    zpotrf_((const char *)&uploA, &n, (__LAPACK_double_complex *)A, &ldA, &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
-                         float32_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                         float32_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    spotrs_(&uploA,
+__LAPACK_int potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
+                   float32_t const*__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                   float32_t      *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    spotrs_((const char *)&uploA,
             &n, &nrhs,
             A, &ldA,
             B, &ldB,
@@ -145,11 +149,11 @@ __LAPACK_int const potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
-                         float64_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                         float64_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    dpotrs_(&uploA,
+__LAPACK_int potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
+                   float64_t const*__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                   float64_t      *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    dpotrs_((const char *)&uploA,
             &n, &nrhs,
             A, &ldA,
             B, &ldB,
@@ -157,58 +161,58 @@ __LAPACK_int const potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
-                         complex64_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                         complex64_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    cpotrs_(&uploA,
+__LAPACK_int potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
+                   complex64_t const*__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                   complex64_t      *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    cpotrs_((const char *)&uploA,
             &n, &nrhs,
-            A, &ldA,
-            B, &ldB,
+            (const __LAPACK_float_complex *)A, &ldA,
+            (__LAPACK_float_complex *)B, &ldB,
             &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
-                         complex128_t      *__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
-                         complex128_t      *__nonnull const B, __LAPACK_int const ldB) {
-    __LAPACK_int info;
-    zpotrs_(&uploA,
+__LAPACK_int potrs(__LAPACK_int const n, __LAPACK_int const nrhs,
+                   complex128_t const*__nonnull const A, __LAPACK_int const ldA, uplo_t const uploA,
+                   complex128_t      *__nonnull const B, __LAPACK_int const ldB) {
+    __LAPACK_int info = 0;
+    zpotrs_((const char *)&uploA,
             &n, &nrhs,
-            A, &ldA,
-            B, &ldB,
+            (const __LAPACK_double_complex *)A, &ldA,
+            (__LAPACK_double_complex *)B, &ldB,
             &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potri(__LAPACK_int const n,
-                         float32_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    spotri_(&uploA, &n,
+__LAPACK_int potri(__LAPACK_int const n,
+                   float32_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    spotri_((const char *)&uploA, &n,
             A, &ldA, &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potri(__LAPACK_int const n,
-                         float64_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    dpotri_(&uploA, &n,
+__LAPACK_int potri(__LAPACK_int const n,
+                   float64_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    dpotri_((const char *)&uploA, &n,
             A, &ldA, &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potri(__LAPACK_int const n,
-                         complex64_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    cpotri_(&uploA, &n,
-            A, &ldA, &info);
+__LAPACK_int potri(__LAPACK_int const n,
+                   complex64_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    cpotri_((const char *)&uploA, &n,
+            (__LAPACK_float_complex *)A, &ldA, &info);
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const potri(__LAPACK_int const n,
-                         complex128_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
-    __LAPACK_int info;
-    zpotri_(&uploA, &n,
-            A, &ldA, &info);
+__LAPACK_int potri(__LAPACK_int const n,
+                   complex128_t * __nonnull const A, __LAPACK_int const ldA, uplo_t const uploA) {
+    __LAPACK_int info = 0;
+    zpotri_((const char *)&uploA, &n,
+            (__LAPACK_double_complex *)A, &ldA, &info);
     return info;
 }

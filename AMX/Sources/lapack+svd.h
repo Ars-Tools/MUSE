@@ -5,10 +5,8 @@
 //  Created by Kota on 9/9/26.
 //
 #include"module.h"
-__attribute__((__visibility__("hidden"))) static
-__LAPACK_int const _[] = {0, 1, 2};
+#include<stdlib.h>
 // MARK: gesvd
-//__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
 typedef CF_ENUM(char) {
     svd_job_t_A = 'A',
     svd_job_t_S = 'S',
@@ -16,16 +14,16 @@ typedef CF_ENUM(char) {
     svd_job_t_N = 'N',
 } svd_job_t;
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const gesvd(__LAPACK_int const m, __LAPACK_int const n,
-                         float32_t      *__nullable A, __LAPACK_int const ldA,
-                         float32_t      *__nullable s,
-                         float32_t      *__nullable U, __LAPACK_int const ldU,
-                         float32_t      *__nullable V, __LAPACK_int const ldV,
-                         float32_t      *__nullable work, __LAPACK_int const lwork) {
+__LAPACK_int gesvd(__LAPACK_int const m, __LAPACK_int const n,
+                   float32_t      *__nullable A, __LAPACK_int const ldA,
+                   float32_t      *__nullable s,
+                   float32_t      *__nullable U, __LAPACK_int const ldU,
+                   float32_t      *__nullable V, __LAPACK_int const ldV,
+                   float32_t      *__nullable work, __LAPACK_int const lwork) {
     static __LAPACK_int const query = -1;
     static char const jobuv[] = "SN";
-    __LAPACK_int info;
-    float32_t size;
+    __LAPACK_int info = 0;
+    float32_t size = 0;
     sgesvd_(jobuv + !U, jobuv + !V,
             &m, &n,
             A, &ldA,
@@ -34,19 +32,19 @@ __LAPACK_int const gesvd(__LAPACK_int const m, __LAPACK_int const n,
             V, &ldV,
             work ? work : &size, work ? &lwork : &query,
             &info);
-    return work ? info : info ? info : size;
+    return work ? info : info ? info : (__LAPACK_int)size;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const gesvd(__LAPACK_int const m, __LAPACK_int const n,
-                         float64_t      *__nullable A, __LAPACK_int const ldA,
-                         float64_t      *__nullable s,
-                         float64_t      *__nullable U, __LAPACK_int const ldU,
-                         float64_t      *__nullable V, __LAPACK_int const ldV,
-                         float64_t      *__nullable work, __LAPACK_int const lwork) {
+__LAPACK_int gesvd(__LAPACK_int const m, __LAPACK_int const n,
+                   float64_t      *__nullable A, __LAPACK_int const ldA,
+                   float64_t      *__nullable s,
+                   float64_t      *__nullable U, __LAPACK_int const ldU,
+                   float64_t      *__nullable V, __LAPACK_int const ldV,
+                   float64_t      *__nullable work, __LAPACK_int const lwork) {
     static __LAPACK_int const query = -1;
     static char const jobuv[] = "SN";
-    __LAPACK_int info;
-    float64_t size;
+    __LAPACK_int info = 0;
+    float64_t size = 0;
     dgesvd_(jobuv + !U, jobuv + !V,
             &m, &n,
             A, &ldA,
@@ -55,72 +53,80 @@ __LAPACK_int const gesvd(__LAPACK_int const m, __LAPACK_int const n,
             V, &ldV,
             work ? work : &size, work ? &lwork : &query,
             &info);
-    return work ? info : info ? info : size;
+    return work ? info : info ? info : (__LAPACK_int)size;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const gesvd(__LAPACK_int const m, __LAPACK_int const n,
-                         complex64_t      *__nullable A, __LAPACK_int const ldA,
-                         float32_t      *__nullable s,
-                         complex64_t      *__nullable U, __LAPACK_int const ldU,
-                         complex64_t      *__nullable V, __LAPACK_int const ldV,
-                         complex64_t      *__nullable work, __LAPACK_int const lwork,
-                         float32_t      * __nullable const rwork /* 5 * min(m, n) */) {
+__LAPACK_int gesvd(__LAPACK_int const m, __LAPACK_int const n,
+                   complex64_t    *__nullable A, __LAPACK_int const ldA,
+                   float32_t      *__nullable s,
+                   complex64_t    *__nullable U, __LAPACK_int const ldU,
+                   complex64_t    *__nullable V, __LAPACK_int const ldV,
+                   complex64_t    *__nullable work, __LAPACK_int const lwork,
+                   float32_t      *__nullable const rwork /* 5 * min(m, n) */) {
     static __LAPACK_int const query = -1;
     static char const jobuv[] = "SN";
-    __LAPACK_int info;
-    __complex float size;
+    __LAPACK_int info = 0;
+    float32_t size[2] = {0, 0};
+    __LAPACK_int const rwork_len = work ? MAX(1, 5 * MIN(m, n)) : 1;
+    float32_t stack_rwork[320];
+    float32_t *rw = rwork ? rwork : ((rwork_len <= 320) ? stack_rwork : (float32_t *)malloc((size_t)rwork_len * sizeof(float32_t)));
     cgesvd_(jobuv + !U, jobuv + !V,
             &m, &n,
-            A, &ldA,
+            (__LAPACK_float_complex *)A, &ldA,
             s,
-            U, &ldU,
-            V, &ldV,
-            work ? work : &size, work ? &lwork : &query,
-            rwork ? rwork : alloca(sizeof(float32_t const) * 5 * MIN(m, n)),
+            (__LAPACK_float_complex *)U, &ldU,
+            (__LAPACK_float_complex *)V, &ldV,
+            work ? (__LAPACK_float_complex *)work : (__LAPACK_float_complex *)size, work ? &lwork : &query,
+            rw,
             &info);
-    return work ? info : info ? info : __real(size);
+    if (!rwork && rw != stack_rwork) free(rw);
+    return work ? info : info ? info : (__LAPACK_int)size[0];
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const gesvd(__LAPACK_int const m, __LAPACK_int const n,
-                         complex128_t      *__nullable A, __LAPACK_int const ldA,
-                         float64_t      *__nullable s,
-                         complex128_t      *__nullable U, __LAPACK_int const ldU,
-                         complex128_t      *__nullable V, __LAPACK_int const ldV,
-                         complex128_t      *__nullable work, __LAPACK_int const lwork,
-                         float64_t      * __nullable const rwork /* 5 * min(m, n) */) {
+__LAPACK_int gesvd(__LAPACK_int const m, __LAPACK_int const n,
+                   complex128_t   *__nullable A, __LAPACK_int const ldA,
+                   float64_t      *__nullable s,
+                   complex128_t   *__nullable U, __LAPACK_int const ldU,
+                   complex128_t   *__nullable V, __LAPACK_int const ldV,
+                   complex128_t   *__nullable work, __LAPACK_int const lwork,
+                   float64_t      *__nullable const rwork /* 5 * min(m, n) */) {
     static __LAPACK_int const query = -1;
     static char const jobuv[] = "SN";
-    __LAPACK_int info;
-    __complex double size;
+    __LAPACK_int info = 0;
+    float64_t size[2] = {0, 0};
+    __LAPACK_int const rwork_len = work ? MAX(1, 5 * MIN(m, n)) : 1;
+    float64_t stack_rwork[320];
+    float64_t *rw = rwork ? rwork : ((rwork_len <= 320) ? stack_rwork : (float64_t *)malloc((size_t)rwork_len * sizeof(float64_t)));
     zgesvd_(jobuv + !U, jobuv + !V,
             &m, &n,
-            A, &ldA,
+            (__LAPACK_double_complex *)A, &ldA,
             s,
-            U, &ldU,
-            V, &ldV,
-            work ? work : &size, work ? &lwork : &query,
-            rwork ? rwork : alloca(sizeof(float64_t const) * 5 * MIN(m, n)),
+            (__LAPACK_double_complex *)U, &ldU,
+            (__LAPACK_double_complex *)V, &ldV,
+            work ? (__LAPACK_double_complex *)work : (__LAPACK_double_complex *)size, work ? &lwork : &query,
+            rw,
             &info);
-    return work ? info : info ? info : __real(size);
+    if (!rwork && rw != stack_rwork) free(rw);
+    return work ? info : info ? info : (__LAPACK_int)size[0];
 }
 // MARK: gesvj
 typedef CF_ENUM(char) {
     svj_joba_t_U = 'U', // upper
     svj_joba_t_L = 'L', // lower
-    svj_joba_t_G = 'G' // general
+    svj_joba_t_G = 'G'  // general
 } svj_joba_t;
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const gesvj(__LAPACK_int const m, __LAPACK_int const n,
-                         float32_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
-                         float32_t * _Nullable s,
-                         __LAPACK_int const mv,
-                         float32_t * _Nullable V, __LAPACK_int const ldV,
-                         float32_t * _Nullable work, __LAPACK_int const lwork) {
+__LAPACK_int gesvj(__LAPACK_int const m, __LAPACK_int const n,
+                   float32_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
+                   float32_t * _Nullable s,
+                   __LAPACK_int const mv,
+                   float32_t * _Nullable V, __LAPACK_int const ldV,
+                   float32_t * _Nullable work, __LAPACK_int const lwork) {
     // Accelerate rejects LWORK=-1 for real GESVJ. Return its required size.
     if (!work) return MAX(6, m + n);
     static char const jobuv[] = "VN";
-    __LAPACK_int info;
-    sgesvj_(&jobA, "N", jobuv + !V,
+    __LAPACK_int info = 0;
+    sgesvj_((const char *)&jobA, "N", jobuv + !V,
             &m, &n,
             A, &ldA,
             s,
@@ -130,17 +136,17 @@ __LAPACK_int const gesvj(__LAPACK_int const m, __LAPACK_int const n,
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-__LAPACK_int const gesvj(__LAPACK_int const m, __LAPACK_int const n,
-                         float64_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
-                         float64_t * _Nullable s,
-                         __LAPACK_int const mv,
-                         float64_t * _Nullable V, __LAPACK_int const ldV,
-                         float64_t * _Nullable work, __LAPACK_int const lwork) {
+__LAPACK_int gesvj(__LAPACK_int const m, __LAPACK_int const n,
+                   float64_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
+                   float64_t * _Nullable s,
+                   __LAPACK_int const mv,
+                   float64_t * _Nullable V, __LAPACK_int const ldV,
+                   float64_t * _Nullable work, __LAPACK_int const lwork) {
     // Accelerate rejects LWORK=-1 for real GESVJ. Return its required size.
     if (!work) return MAX(6, m + n);
     static char const jobuv[] = "VN";
-    __LAPACK_int info;
-    dgesvj_(&jobA, "N", jobuv + !V,
+    __LAPACK_int info = 0;
+    dgesvj_((const char *)&jobA, "N", jobuv + !V,
             &m, &n,
             A, &ldA,
             s,
@@ -150,112 +156,54 @@ __LAPACK_int const gesvj(__LAPACK_int const m, __LAPACK_int const n,
     return info;
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-simd_long2 const gesvj(__LAPACK_int const m, __LAPACK_int const n,
-                         complex64_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
-                         complex64_t * _Nullable s,
-                         __LAPACK_int const mv,
-                         complex64_t * _Nullable V, __LAPACK_int const ldV,
-                         complex64_t * _Nullable work, __LAPACK_int const lwork,
-                         complex64_t * _Nullable rwork, __LAPACK_int const lrwork) {
+simd_long2 gesvj(__LAPACK_int const m, __LAPACK_int const n,
+                 complex64_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
+                 float32_t   * _Nullable s,
+                 __LAPACK_int const mv,
+                 complex64_t * _Nullable V, __LAPACK_int const ldV,
+                 complex64_t * _Nullable work, __LAPACK_int const lwork,
+                 float32_t   * _Nullable rwork, __LAPACK_int const lrwork) {
     static __LAPACK_int const query = -1;
     static char const jobuv[] = "VN";
-    __LAPACK_int info;
-    __complex float size[2];
-    cgesvj_(&jobA, "N", jobuv + !V,
+    __LAPACK_int info = 0;
+    float32_t csize[2] = {0, 0};
+    float32_t rsize = 0;
+    cgesvj_((const char *)&jobA, "N", jobuv + !V,
             &m, &n,
-            A, &ldA,
+            (__LAPACK_float_complex *)A, &ldA,
             s,
             &mv,
-            V, &ldV,
-            work ? work : (size + 0), work ? &lwork : &query,
-            rwork ? rwork : (size + 1), rwork ? &rwork : &query,
+            (__LAPACK_float_complex *)V, &ldV,
+            work ? (__LAPACK_float_complex *)work : (__LAPACK_float_complex *)csize, work ? &lwork : &query,
+            rwork ? rwork : &rsize, rwork ? &lrwork : &query,
             &info);
-    return work && rwork ? info : info ? info : (simd_long2 const) {__real(size[0]), __real(size[1])};
+    return (work && rwork)
+        ? (simd_long2){ info, info }
+        : (info ? (simd_long2){ info, info } : (simd_long2){ (__LAPACK_int)csize[0], (__LAPACK_int)rsize });
 }
 __attribute__((always_inline, overloadable, warn_unused_result)) inline static
-simd_long2 const gesvj(__LAPACK_int const m, __LAPACK_int const n,
-                       complex128_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
-                       complex128_t * _Nullable s,
-                       __LAPACK_int const mv,
-                       complex128_t * _Nullable V, __LAPACK_int const ldV,
-                       complex128_t * _Nullable work, __LAPACK_int const lwork,
-                       complex128_t * _Nullable rwork, __LAPACK_int const lrwork) {
+simd_long2 gesvj(__LAPACK_int const m, __LAPACK_int const n,
+                 complex128_t * _Nullable A, __LAPACK_int const ldA, svj_joba_t const jobA,
+                 float64_t    * _Nullable s,
+                 __LAPACK_int const mv,
+                 complex128_t * _Nullable V, __LAPACK_int const ldV,
+                 complex128_t * _Nullable work, __LAPACK_int const lwork,
+                 float64_t    * _Nullable rwork, __LAPACK_int const lrwork) {
     static __LAPACK_int const query = -1;
     static char const jobuv[] = "VN";
-    __LAPACK_int info;
-    __complex double size[2];
-    zgesvj_(&jobA, "N", jobuv + !V,
+    __LAPACK_int info = 0;
+    float64_t zsize[2] = {0, 0};
+    float64_t rsize = 0;
+    zgesvj_((const char *)&jobA, "N", jobuv + !V,
             &m, &n,
-            A, &ldA,
+            (__LAPACK_double_complex *)A, &ldA,
             s,
             &mv,
-            V, &ldV,
-            work ? work : (size + 0), work ? &lwork : &query,
-            rwork ? rwork : (size + 1), rwork ? &rwork : &query,
+            (__LAPACK_double_complex *)V, &ldV,
+            work ? (__LAPACK_double_complex *)work : (__LAPACK_double_complex *)zsize, work ? &lwork : &query,
+            rwork ? rwork : &rsize, rwork ? &lrwork : &query,
             &info);
-    return work && rwork ? info : info ? info : (simd_long2 const) {__real(size[0]), __real(size[1])};
+    return (work && rwork)
+        ? (simd_long2){ info, info }
+        : (info ? (simd_long2){ info, info } : (simd_long2){ (__LAPACK_int)zsize[0], (__LAPACK_int)rsize });
 }
-// MARK: gejsv, not implemented yet
-////__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
-//typedef CF_ENUM(char) {
-//    jsv_joba_C = 'C',
-//    jsv_joba_E = 'E',
-//    jsv_joba_F = 'F',
-//    jsv_joba_G = 'G',
-//    jsv_joba_A = 'A',
-//    jsv_joba_R = 'R',
-//} jsv_joba_t;
-////__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
-//typedef CF_ENUM(char) {
-//    jsv_jobu_U = 'U',
-//    jsv_jobu_F = 'F',
-//    jsv_jobu_W = 'W',
-//    jsv_jobu_N = 'N',
-//} jsv_jobu_t;
-////__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
-//typedef CF_ENUM(char) {
-//    jsv_jobv_V = 'V',
-//    jsv_jobv_J = 'J',
-//    jsv_jobv_W = 'W',
-//    jsv_jobv_N = 'N',
-//} jsv_jobv_t;
-////__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
-//typedef CF_ENUM(char) {
-//    jsv_jobr_N = 'N',
-//    jsv_jobr_R = 'R',
-//} jsv_jobr_t;
-////__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
-//typedef CF_ENUM(char) {
-//    jsv_jobt_N = 'N',
-//    jsv_jobt_T = 'T',
-//} jsv_jobt_t;
-////__attribute__((__swift_attr__("BitwiseCopyable"), __swift_attr__("Sendable")))
-//typedef CF_ENUM(char) {
-//    jsv_jobp_N = 'N',
-//    jsv_jobp_P = 'P',
-//} jsv_jobp_t;
-//__attribute__((always_inline, __overloadable__, warn_unused_result)) inline static
-//__LAPACK_int const gejsv(__LAPACK_int const m, __LAPACK_int const n,
-//                         float64_t      *__nullable const A, __LAPACK_int const ldA, jsv_joba_t const joba,
-//                         float64_t      *__nullable const sva,
-//                         float64_t      *__nullable const U, __LAPACK_int const ldU, jsv_jobu_t const jobu,
-//                         float64_t      *__nullable const V, __LAPACK_int const ldv, jsv_jobv_t const jobv,
-//                         float64_t      *__nullable const work, __LAPACK_int const lwork,
-//                         __LAPACK_int   *__nullable const iwork) {
-//    __LAPACK_int info;
-//    dgejsv_(&joba,
-//            &jobu,
-//            &jobv,
-//            <#const char * _Nonnull jobr#>,
-//            <#const char * _Nonnull jobt#>,
-//            <#const char * _Nonnull jobp#>,
-//            &m, &n,
-//            A, &ldA,
-//            sva,
-//            U, &ldU,
-//            V, &ldV,
-//            work ? work : &size, work ? &lwork : (__LAPACK_int const[]) {-1},
-//            iwork ? iwork : alloca(sizeof(__LAPACK_int const) * MAX(3, m + 3 * n)), &info);
-//    return work ? info : info ? info : size;
-//    
-//}

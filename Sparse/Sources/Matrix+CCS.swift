@@ -103,7 +103,7 @@ extension Matrix.CCS: MutableSparseMatrix {
         get {
             let row = row.relative(to: 0..<rows)
             return.init(count: row.count, store: .init(uniqueKeysWithValues: coo(at: col).compactMap {
-                (row ~= $0 || row.lowerBound == $0) && $1 != .zero ? .some(($0 &- row.lowerBound, $1)) : .none
+                (row ~= $0) && $1 != .zero ? .some(($0 &- row.lowerBound, $1)) : .none
             }))
         }
         set {
@@ -113,7 +113,7 @@ extension Matrix.CCS: MutableSparseMatrix {
                     $0[col].removeValue(forKey: .init(row))
                 }
                 for (idx, val) in newValue.store where val != .zero {
-                    $0[col].updateValue(val, forKey: .init(idx &- row.lowerBound))
+                    $0[col].updateValue(val, forKey: .init(idx &+ row.lowerBound))
                 }
             }
         }
@@ -134,7 +134,7 @@ extension Matrix.CCS: MutableSparseMatrix {
                     $0[col].removeValue(forKey: .init(row))
                 }
                 for (idx, val) in newValue.store where val != .zero {
-                    $0[idx &- col.lowerBound].updateValue(val, forKey: .init(row))
+                    $0[idx &+ col.lowerBound].updateValue(val, forKey: .init(row))
                 }
             }
         }
@@ -143,10 +143,12 @@ extension Matrix.CCS: MutableSparseMatrix {
         get {
             let row = row.relative(to: 0..<rows)
             let col = col.relative(to: 0..<cols)
-            let val = col.lowerBound..<max(col.lowerBound &+ 1, col.upperBound)
-            return.init(shape: (row.count, col.count), val.enumerated().lazy.flatMap { idx, col in
+            if row.isEmpty || col.isEmpty {
+                return .init(rows: row.count, cols: col.count, colStart: .init(repeating: 0, count: max(2, col.count + 1)), rowIndex: [], valArray: [])
+            }
+            return.init(shape: (row.count, col.count), col.enumerated().lazy.flatMap { idx, col in
                 coo(at: col).lazy.compactMap {
-                    (row ~= $0 || row.lowerBound == $0) && $1 != .zero ? .some((SIMD2($0 &- row.lowerBound, idx), $1)) : .none
+                    (row ~= $0) && $1 != .zero ? .some((SIMD2($0 &- row.lowerBound, idx), $1)) : .none
                 }
             })
         }

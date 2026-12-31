@@ -85,7 +85,7 @@ extension Solver.SD: Tensor {
                     }
                 })
             case ((let ldb, 1), (1, let ldc)):
-                let ldx = max(k, ldb)
+                let ldx = max(n, ldb)
                 let ldy = max(m, ldc)
                 return (zs, {
                     await ym().withUnsafePointerWithFallback { x in
@@ -101,9 +101,9 @@ extension Solver.SD: Tensor {
                             }
                     }
                 })
-            case ((let ldb, 1), (1, let ldc)):
+            case ((1, let ldb), (let ldc, 1)):
                 let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldy = max(n, ldc)
                 return (zs, {
                     await ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -111,16 +111,16 @@ extension Solver.SD: Tensor {
                                 for offset in offset {
                                     Element.Multiply(m: m, n: n, k: k,
                                                      colStart: crs.rowStart, rowIndex: crs.colIndex, valArray: crs.valArray, opA: .T,
-                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
-                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
                                 }
                                 $1 = $0.count
                             }
                     }
                 })
             case ((let ldb, 1), (let ldc, 1)):
-                let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldx = max(n, ldb)
+                let ldy = max(n, ldc)
                 return (zs, {
                     await ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -159,7 +159,7 @@ extension Solver.SD: Tensor {
                     }
                 })
             case ((let ldb, 1), (1, let ldc)):
-                let ldx = max(k, ldb)
+                let ldx = max(n, ldb)
                 let ldy = max(m, ldc)
                 return (zs, {
                     await ym().withUnsafePointerWithFallback { x in
@@ -175,9 +175,9 @@ extension Solver.SD: Tensor {
                             }
                     }
                 })
-            case ((let ldb, 1), (1, let ldc)):
+            case ((1, let ldb), (let ldc, 1)):
                 let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldy = max(n, ldc)
                 return (zs, {
                     await ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -185,16 +185,16 @@ extension Solver.SD: Tensor {
                                 for offset in offset {
                                     Element.Multiply(m: m, n: n, k: k,
                                                      colStart: ccs.colStart, rowIndex: ccs.rowIndex, valArray: ccs.valArray, opA: .N,
-                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
-                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
                                 }
                                 $1 = $0.count
                             }
                     }
                 })
             case ((let ldb, 1), (let ldc, 1)):
-                let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldx = max(n, ldb)
+                let ldy = max(n, ldc)
                 return (zs, {
                     await ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -246,7 +246,7 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
                     }
                 })
             case ((let ldb, 1), (1, let ldc)):
-                let ldx = max(k, ldb)
+                let ldx = max(n, ldb)
                 let ldy = max(m, ldc)
                 return (zs, {
                     ym().withUnsafePointerWithFallback { x in
@@ -262,9 +262,9 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
                             }
                     }
                 })
-            case ((let ldb, 1), (1, let ldc)):
+            case ((1, let ldb), (let ldc, 1)):
                 let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldy = max(n, ldc)
                 return (zs, {
                     ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -272,16 +272,16 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
                                 for offset in offset {
                                     Element.Multiply(m: m, n: n, k: k,
                                                      colStart: crs.rowStart, rowIndex: crs.colIndex, valArray: crs.valArray, opA: .T,
-                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
-                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
                                 }
                                 $1 = $0.count
                             }
                     }
                 })
             case ((let ldb, 1), (let ldc, 1)):
-                let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldx = max(n, ldb)
+                let ldy = max(n, ldc)
                 return (zs, {
                     ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -320,7 +320,7 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
                     }
                 })
             case ((let ldb, 1), (1, let ldc)):
-                let ldx = max(k, ldb)
+                let ldx = max(n, ldb)
                 let ldy = max(m, ldc)
                 return (zs, {
                     ym().withUnsafePointerWithFallback { x in
@@ -336,9 +336,9 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
                             }
                     }
                 })
-            case ((let ldb, 1), (1, let ldc)):
+            case ((1, let ldb), (let ldc, 1)):
                 let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldy = max(n, ldc)
                 return (zs, {
                     ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -346,16 +346,16 @@ extension Solver.SD: InstantTensor where Y: InstantTensor {
                                 for offset in offset {
                                     Element.Multiply(m: m, n: n, k: k,
                                                      colStart: ccs.colStart, rowIndex: ccs.rowIndex, valArray: ccs.valArray, opA: .N,
-                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
-                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
                                 }
                                 $1 = $0.count
                             }
                     }
                 })
             case ((let ldb, 1), (let ldc, 1)):
-                let ldx = max(k, ldb)
-                let ldy = max(m, ldc)
+                let ldx = max(n, ldb)
+                let ldy = max(n, ldc)
                 return (zs, {
                     ym().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -405,7 +405,162 @@ extension Solver.DS: Tensor {
         }
     }
     public func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () async -> Array<Element>) {
-        fatalError()
+        let zk = shape
+        let xk = x.shape
+        let (xs, xm) = try x.evaluation(for: .rowMajor)
+        let n = max(1, y.cols)
+        let ((m, k), lda, ldc, zs, offset) = MemoryStrategy.rowMajor.contraction(x: (xk, xs), n: n)
+        let zm = capacity(alloc: zk, stride: zs)
+        switch y.lil(for: .columnMajor) {
+        case (.rowMajor, let lil):
+            let crs = (y as? CRS<Element>) ?? CRS(shape: (y.rows, y.cols), lil: lil)
+            switch (lda, ldc) {
+            case ((1, let lda), (1, let ldc)):
+                let ldx = max(m, lda)
+                let ldy = max(m, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: crs.rowStart, rowIndex: crs.colIndex, valArray: crs.valArray, opA: .N,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            case ((let lda, 1), (1, let ldc)):
+                let ldx = max(k, lda)
+                let ldy = max(m, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: crs.rowStart, rowIndex: crs.colIndex, valArray: crs.valArray, opA: .N,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            case ((1, let lda), (let ldc, 1)):
+                let ldx = max(m, lda)
+                let ldy = max(n, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: crs.rowStart, rowIndex: crs.colIndex, valArray: crs.valArray, opA: .N,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            case ((let lda, 1), (let ldc, 1)):
+                let ldx = max(k, lda)
+                let ldy = max(n, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: crs.rowStart, rowIndex: crs.colIndex, valArray: crs.valArray, opA: .N,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            default:
+                fatalError("not implemented")
+            }
+        case (.columnMajor, let lil):
+            let ccs = (y as? CCS<Element>) ?? CCS(shape: (y.rows, y.cols), lil: lil)
+            switch (lda, ldc) {
+            case ((1, let lda), (1, let ldc)):
+                let ldx = max(m, lda)
+                let ldy = max(m, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: ccs.colStart, rowIndex: ccs.rowIndex, valArray: ccs.valArray, opA: .T,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            case ((let lda, 1), (1, let ldc)):
+                let ldx = max(k, lda)
+                let ldy = max(m, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: ccs.colStart, rowIndex: ccs.rowIndex, valArray: ccs.valArray, opA: .T,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .T)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            case ((1, let lda), (let ldc, 1)):
+                let ldx = max(m, lda)
+                let ldy = max(n, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: ccs.colStart, rowIndex: ccs.rowIndex, valArray: ccs.valArray, opA: .T,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .T,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            case ((let lda, 1), (let ldc, 1)):
+                let ldx = max(k, lda)
+                let ldy = max(n, ldc)
+                return (zs, {
+                    await xm().withUnsafePointerWithFallback { x in
+                            .init(unsafeUninitializedCapacity: zm) {
+                                let y = $0.baseAddress.unsafelyUnwrapped
+                                for offset in offset {
+                                    Element.Multiply(m: n, n: m, k: k,
+                                                     colStart: ccs.colStart, rowIndex: ccs.rowIndex, valArray: ccs.valArray, opA: .T,
+                                                     X: x.advanced(by: offset.x), ldX: ldx, opX: .N,
+                                                     Y: y.advanced(by: offset.y), ldY: ldy, opY: .N)
+                                }
+                                $1 = $0.count
+                            }
+                    }
+                })
+            default:
+                fatalError("not implemented")
+            }
+        }
     }
 }
 extension Solver.DS: InstantTensor where X: InstantTensor {
@@ -421,8 +576,8 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
             let crs = (y as? CRS<Element>) ?? CRS(shape: (y.rows, y.cols), lil: lil)
             switch (lda, ldc) {
             case ((1, let lda), (1, let ldc)):
-                let ldx = max(k, lda)
-                let ldy = max(n, ldc)
+                let ldx = max(m, lda)
+                let ldy = max(m, ldc)
                 return (zs, {
                     xm().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -439,7 +594,7 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
                 })
             case ((let lda, 1), (1, let ldc)):
                 let ldx = max(k, lda)
-                let ldy = max(n, ldc)
+                let ldy = max(m, ldc)
                 return (zs, {
                     xm().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -455,7 +610,7 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
                     }
                 })
             case ((1, let lda), (let ldc, 1)):
-                let ldx = max(k, lda)
+                let ldx = max(m, lda)
                 let ldy = max(n, ldc)
                 return (zs, {
                     xm().withUnsafePointerWithFallback { x in
@@ -495,8 +650,8 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
             let ccs = (y as? CCS<Element>) ?? CCS(shape: (y.rows, y.cols), lil: lil)
             switch (lda, ldc) {
             case ((1, let lda), (1, let ldc)):
-                let ldx = max(k, lda)
-                let ldy = max(n, ldc)
+                let ldx = max(m, lda)
+                let ldy = max(m, ldc)
                 return (zs, {
                     xm().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -513,7 +668,7 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
                 })
             case ((let lda, 1), (1, let ldc)):
                 let ldx = max(k, lda)
-                let ldy = max(n, ldc)
+                let ldy = max(m, ldc)
                 return (zs, {
                     xm().withUnsafePointerWithFallback { x in
                             .init(unsafeUninitializedCapacity: zm) {
@@ -529,7 +684,7 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
                     }
                 })
             case ((1, let lda), (let ldc, 1)):
-                let ldx = max(k, lda)
+                let ldx = max(m, lda)
                 let ldy = max(n, ldc)
                 return (zs, {
                     xm().withUnsafePointerWithFallback { x in
@@ -569,5 +724,8 @@ extension Solver.DS: InstantTensor where X: InstantTensor {
     }
 }
 public func •<Element, X, Y>(_ lhs: X, _ rhs: Y) -> Solver<Element>.SD<X, Y> {
+    .init(order: .default, x: lhs, y: rhs)
+}
+public func •<Element, X, Y>(_ lhs: X, _ rhs: Y) -> Solver<Element>.DS<X, Y> {
     .init(order: .default, x: lhs, y: rhs)
 }

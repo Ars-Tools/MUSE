@@ -2,7 +2,7 @@
 //  Singular+BEM.swift
 //  MUSE — Johnston-Elliott `sinh` Near-Singular Quadrature and Duffy / Polar Singular Quadrature
 //
-import Accelerate
+import AltVec
 import Darwin
 import Geometry
 import Numerics
@@ -73,11 +73,11 @@ public enum JohnstonSinh {
         outWeights: UnsafeMutablePointer<Float64>
     ) {
         guard count > 0 else { return }
-        var b = max(minStandoff, abs(rawStandoff))
+        let b = max(minStandoff, abs(rawStandoff))
         let etaLo = Darwin.asinh((lower - u0) / b)
         let etaHi = Darwin.asinh((upper - u0) / b)
-        var mu = 0.5 * (etaHi - etaLo)
-        var mid = 0.5 * (etaHi + etaLo)
+        let mu = 0.5 * (etaHi - etaLo)
+        let mid = 0.5 * (etaHi + etaLo)
 
         let scratch = UnsafeMutablePointer<Float64>.allocate(capacity: 3 * count)
         defer { scratch.deallocate() }
@@ -85,16 +85,13 @@ public enum JohnstonSinh {
         let sh = scratch.advanced(by: count)
         let ch = scratch.advanced(by: 2 * count)
 
-        vDSP_vsmsaD(glNodes, 1, &mu, &mid, tau, 1, vDSP_Length(count))
-        var n32 = Int32(count)
-        vvsinh(sh, tau, &n32)
-        vvcosh(ch, tau, &n32)
+        Float64.FMA(x: glNodes, inc: 1, scalarY: mu, scalarZ: mid, w: tau, inc: 1, length: count)
+        Float64.sinh(tau, 1, sh, 1, count)
+        Float64.cosh(tau, 1, ch, 1, count)
 
-        var u0Var = u0
-        vDSP_vsmsaD(sh, 1, &b, &u0Var, outNodes, 1, vDSP_Length(count))
-        var jacScale = b * mu
-        vDSP_vmulD(glWeights, 1, ch, 1, outWeights, 1, vDSP_Length(count))
-        vDSP_vsmulD(outWeights, 1, &jacScale, outWeights, 1, vDSP_Length(count))
+        Float64.FMA(x: sh, inc: 1, scalarY: b, scalarZ: u0, w: outNodes, inc: 1, length: count)
+        Float64.Mul(x: glWeights, inc: 1, y: ch, inc: 1, z: outWeights, inc: 1, length: count)
+        Float64.Scale(x: outWeights, inc: 1, y: b * mu, z: outWeights, inc: 1, length: count)
     }
 
     /// Generates a 1D `sinh`-transformed `QuadratureRule1D<Float64>` on `[lower, upper]` from an existing `GaussLegendre` rule.

@@ -31,7 +31,7 @@ extension Basic.Transpose: Matrix where Source: Matrix {
         source[col, row]
     }
     public subscript(row: some RangeExpression<Int>, col: some RangeExpression<Int>) -> S {
-        .init(source: source[row, col])
+        .init(source: source[col, row])
     }
 }
 extension Basic.Transpose: Tensor {

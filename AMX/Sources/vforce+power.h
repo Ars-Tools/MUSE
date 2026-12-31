@@ -138,3 +138,36 @@ void vvlog10(float64_t const*__nonnull const x,
              intptr_t const length) {
     vvlog10(y, x, (int32_t const[]){(int32_t const)length});
 }
+// MARK: exp10
+__attribute__((always_inline, __overloadable__)) inline static
+void vvexp10(float32_t const*__nonnull const x,
+             float32_t      *__nonnull const y,
+             intptr_t const length) {
+    for (intptr_t i = 0; i < length; ++i) {
+        y[i] = __exp10f(x[i]);
+    }
+}
+__attribute__((always_inline, __overloadable__)) inline static
+void vvexp10(float64_t const*__nonnull const x,
+             float64_t      *__nonnull const y,
+             intptr_t const length) {
+    for (intptr_t i = 0; i < length; ++i) {
+        y[i] = __exp10(x[i]);
+    }
+}
+__attribute__((always_inline, __overloadable__)) inline static
+void vvexp10(float32_t const*__nonnull const x, intptr_t const incx,
+             float32_t      *__nonnull const y, intptr_t const incy,
+             intptr_t const length) {
+    for (intptr_t i = 0; i < length; ++i) {
+        y[i * incy] = __exp10f(x[i * incx]);
+    }
+}
+__attribute__((always_inline, __overloadable__)) inline static
+void vvexp10(float64_t const*__nonnull const x, intptr_t const incx,
+             float64_t      *__nonnull const y, intptr_t const incy,
+             intptr_t const length) {
+    for (intptr_t i = 0; i < length; ++i) {
+        y[i * incy] = __exp10(x[i * incx]);
+    }
+}

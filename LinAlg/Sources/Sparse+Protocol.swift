@@ -65,6 +65,7 @@ where Element == Self, Magnitude: BinaryFloatingPoint & BLASElement & LAPACKElem
     @inlinable static func realPart(_ x: Self) -> Magnitude
     @inlinable static func fromReal(_ r: Magnitude) -> Self
     @inlinable static func randomUnit(state: inout UInt64) -> Self
+    @inlinable static func fillRandomUnit(state: inout UInt64, dst: UnsafeMutablePointer<Self>, count: Int)
 
     @inlinable static func hermitianInner(n: Int, x: UnsafePointer<Self>, y: UnsafePointer<Self>) -> Self
     @inlinable static func AXPY(n: Int, alpha: Self, x: UnsafePointer<Self>, y: UnsafeMutablePointer<Self>)

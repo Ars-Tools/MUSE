@@ -95,10 +95,13 @@ extension LAPACK.LU where Element: MutableScalar<Element> {
     public var l: Buffer<Array<Element>>.Matrix {
         let k = min(m, n)
         var store = Array<Element>(system.prefix(m * k))
-        store.withUnsafeMutableBufferPointer {
+        store.withUnsafeMutableBufferPointer { buf in
+            guard let dst = buf.baseAddress else { return }
             for c in 0..<k {
-                $0[c * m ..< c * m + c].update(repeating: .zero)
-                $0[c * m + c] = 1
+                if c > 0 {
+                    Element.Zero(x: dst.advanced(by: c * m), inc: 1, length: c)
+                }
+                dst[c * m + c] = 1
             }
         }
         return .init(rows: m, cols: k, ldr: 1, ldc: m, store: store)
@@ -106,18 +109,21 @@ extension LAPACK.LU where Element: MutableScalar<Element> {
 
     public var u: Buffer<Array<Element>>.Matrix {
         let k = min(m, n)
-        let store = Array<Element>(unsafeUninitializedCapacity: k * n) { buf, count in
-            let dst = buf.baseAddress.unsafelyUnwrapped
-            for c in 0..<n {
-                let upperCount = min(c + 1, k)
-                for r in 0..<upperCount {
-                    dst[c * k + r] = system[c * m + r]
+        let store = system.withUnsafeBufferPointer { sysBuf in
+            Array<Element>(unsafeUninitializedCapacity: k * n) { buf, count in
+                if let dst = buf.baseAddress, let src = sysBuf.baseAddress {
+                    for c in 0..<n {
+                        let upperCount = min(c + 1, k)
+                        Element.Copy(x: src.advanced(by: c * m), inc: 1,
+                                     y: dst.advanced(by: c * k), inc: 1,
+                                     length: upperCount)
+                        if upperCount < k {
+                            Element.Zero(x: dst.advanced(by: c * k + upperCount), inc: 1, length: k - upperCount)
+                        }
+                    }
                 }
-                for r in upperCount..<k {
-                    dst[c * k + r] = .zero
-                }
+                count = k * n
             }
-            count = k * n
         }
         return .init(rows: k, cols: n, ldr: 1, ldc: k, store: store)
     }
@@ -131,12 +137,14 @@ extension LAPACK.LU where Element: MutableScalar<Element> {
     }
 
     public func solve<R>(b: Buffer<R>.Tensor) -> Buffer<Array<Element>>.Tensor where R.Element == Element {
+        precondition(m == n && (b.shape.first ?? 1) == n, "LU.solve requires square matrix matching b.shape.first")
         let ((nrhs, k), ldb, ldc, layout, chunks) = MemoryStrategy.columnMajor.contraction(m: n, y: (b.shape, b.pitch))
         let zk = [n] + b.shape.dropFirst()
         let (length, stride, offset) = MemoryStrategy.columnMajor.flatten(shape: [k, nrhs],
                                                                           xs: [ldb.0, ldb.1],
                                                                           ys: [ldc.0, ldc.1])
         assert(ldc.0 == 1)
+        let ldbOut = max(1, max(n, ldc.1))
         return .init(shape: zk, pitch: layout, store: .init(unsafeUninitializedCapacity: capacity(alloc: zk, stride: layout)) {
             let y = $0.baseAddress.unsafelyUnwrapped
             b.store.withUnsafePointerWithFallback { x in
@@ -150,7 +158,7 @@ extension LAPACK.LU where Element: MutableScalar<Element> {
                     Element.GETRS(n: k, nrhs: nrhs,
                                   a: system, ld: max(1, m), op: .N,
                                   p: ipivot,
-                                  b: y, ld: ldc.1)
+                                  b: y, ld: ldbOut)
                 }
             }
             $1 = $0.count
@@ -159,13 +167,15 @@ extension LAPACK.LU where Element: MutableScalar<Element> {
 
     public func solve(b: some Dense.InstantTensor<Element>) throws -> Buffer<Array<Element>>.Tensor {
         let bk = b.shape
+        precondition(m == n && (bk.first ?? 1) == n, "LU.solve requires square matrix matching b.shape.first")
         let (bs, bm) = try b.evaluation(for: .columnMajor)
         let ((nrhs, k), ldb, ldc, layout, chunks) = MemoryStrategy.columnMajor.contraction(m: n, y: (bk, bs))
-        let zk = [n] + b.shape.dropFirst()
+        let zk = [n] + bk.dropFirst()
         let (length, stride, offset) = MemoryStrategy.columnMajor.flatten(shape: [k, nrhs],
                                                                           xs: [ldb.0, ldb.1],
                                                                           ys: [ldc.0, ldc.1])
         assert(ldc.0 == 1)
+        let ldbOut = max(1, max(n, ldc.1))
         return .init(shape: zk, pitch: layout, store: .init(unsafeUninitializedCapacity: capacity(alloc: zk, stride: layout)) {
             let y = $0.baseAddress.unsafelyUnwrapped
             bm().withUnsafePointerWithFallback { x in
@@ -179,7 +189,7 @@ extension LAPACK.LU where Element: MutableScalar<Element> {
                     Element.GETRS(n: k, nrhs: nrhs,
                                   a: system, ld: max(1, m), op: .N,
                                   p: ipivot,
-                                  b: y, ld: ldc.1)
+                                  b: y, ld: ldbOut)
                 }
             }
             $1 = $0.count

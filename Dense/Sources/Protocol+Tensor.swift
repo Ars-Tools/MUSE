@@ -41,5 +41,5 @@ extension InstantTensor {
 @usableFromInline
 package enum Error: Swift.Error {
     case shapeMismatch
-    case numericalError(tensor: any Tensor, status: Any, operation: String)
+    case numericalError(tensor: any Tensor, status: any Sendable, operation: String)
 }

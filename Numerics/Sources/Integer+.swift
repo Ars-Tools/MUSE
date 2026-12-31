@@ -16,8 +16,8 @@ public func div<T: BinaryInteger>(_ x: T, _ y: T) -> T {
 }
 @_disfavoredOverload
 @inlinable@inline(__always)@_transparent
-public func abs<T: BinaryInteger>(_ x: T) -> T { // obtain magnitude without any typecast
-	x < 0 ? ~x + 1 : x
+public func abs<T: BinaryInteger>(_ x: T) -> T { // obtain magnitude without overflow trap on T.min
+	x < 0 ? (T(exactly: x.magnitude) ?? ~x) : x
 }
 @_disfavoredOverload
 @inlinable@inline(__always)

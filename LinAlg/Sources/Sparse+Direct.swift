@@ -69,21 +69,16 @@ extension SparseSolver.Direct: Dense.Tensor {
         fatalError("slice subscript is not supported on lazy Direct solver node")
     }
 
-    @inlinable
-    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () async -> Array<Element>) {
-        fatalError("async evaluation is not implemented on Direct solver node")
-    }
-}
-
-extension SparseSolver.Direct: Dense.InstantTensor where Source: Dense.InstantTensor {
     @usableFromInline
-    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () -> Array<Element>) {
+    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () async -> Array<Element>) {
+        let bk = source.shape
+        precondition((bk.first ?? 1) == system.rows,
+                     "SparseSolver.Direct dimension mismatch: system.rows (\(system.rows)) != source.shape.first (\(bk.first ?? 0))")
         let m = max(1, system.rows)
         let n = max(1, system.cols)
-        let bk = source.shape
         let (bs, bm) = try source.evaluation(for: .columnMajor)
-        let ((nrhs, k), ldb, ldc, stride, offset) = MemoryStrategy.columnMajor.contraction(m: n, y: (bk, bs))
-        let zk = [n] + source.shape.dropFirst()
+        let ((nrhs, _), ldb, ldc, stride, offset) = MemoryStrategy.columnMajor.contraction(m: n, y: (bk, bs))
+        let zk = [n] + bk.dropFirst()
         let zm = capacity(alloc: zk, stride: stride)
         assert(ldc.0 == 1)
 
@@ -106,10 +101,69 @@ extension SparseSolver.Direct: Dense.InstantTensor where Source: Dense.InstantTe
         )
 
         let (opY, opX, ldxVal, ldyVal): (Op, Op, Int, Int) = switch (ldb, ldc) {
-        case ((1, let lx), (1, let ly)): (.N, .N, lx, ly)
-        case ((let lx, 1), (1, let ly)): (.T, .N, lx, ly)
-        case ((1, let lx), (let ly, 1)): (.N, .T, lx, ly)
-        case ((let lx, 1), (let ly, 1)): (.T, .T, lx, ly)
+        case ((1, let lx), (1, let ly)): (.N, .N, max(m, lx), max(n, ly))
+        case ((let lx, 1), (1, let ly)): (.T, .N, max(nrhs, lx), max(n, ly))
+        case ((let lx, 0), (1, let ly)) where nrhs == 1: (.T, .N, max(1, lx), max(n, ly))
+        case ((1, let lx), (let ly, 1)): (.N, .T, max(m, lx), max(nrhs, ly))
+        case ((let lx, 1), (let ly, 1)): (.T, .T, max(nrhs, lx), max(nrhs, ly))
+        default: fatalError("unsupported stride layout in SparseSolver.Direct")
+        }
+
+        return (stride, {
+            await bm().withUnsafePointerWithFallback { x in
+                Array<Element>(unsafeUninitializedCapacity: zm) { buf, initialized in
+                    let y = buf.baseAddress.unsafelyUnwrapped
+                    for off in offset {
+                        Element.Solve(factorization: factorization.rawValue,
+                                      m: m, n: n, nrhs: nrhs,
+                                      Y: x.advanced(by: off.x), ldY: ldxVal, opY: opY,
+                                      X: y.advanced(by: off.y), ldX: ldyVal, opX: opX)
+                    }
+                    initialized = buf.count
+                }
+            }
+        })
+    }
+}
+
+extension SparseSolver.Direct: Dense.InstantTensor where Source: Dense.InstantTensor {
+    @usableFromInline
+    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () -> Array<Element>) {
+        let bk = source.shape
+        precondition((bk.first ?? 1) == system.rows,
+                     "SparseSolver.Direct dimension mismatch: system.rows (\(system.rows)) != source.shape.first (\(bk.first ?? 0))")
+        let m = max(1, system.rows)
+        let n = max(1, system.cols)
+        let (bs, bm) = try source.evaluation(for: .columnMajor)
+        let ((nrhs, _), ldb, ldc, stride, offset) = MemoryStrategy.columnMajor.contraction(m: n, y: (bk, bs))
+        let zk = [n] + bk.dropFirst()
+        let zm = capacity(alloc: zk, stride: stride)
+        assert(ldc.0 == 1)
+
+        let rawCSC = materializeCSC(system, symmetricOrHermitian: symmetry != .ordinary)
+        let csc = switch symmetry {
+        case .ordinary:
+            rawCSC
+        case .symmetric, .hermitian:
+            extractUpperTriangle(rawCSC)
+        }
+        let factorization = SparseSolver<Element>.Factorization(
+            rawValue: Element.Factorization(type: method,
+                                            m: m, n: n,
+                                            colStart: csc.colStart,
+                                            rowIndex: csc.rowIndex,
+                                            valArray: csc.valArray,
+                                            symmetry: symmetry,
+                                            opA: .N),
+            backingCSC: .some(csc)
+        )
+
+        let (opY, opX, ldxVal, ldyVal): (Op, Op, Int, Int) = switch (ldb, ldc) {
+        case ((1, let lx), (1, let ly)): (.N, .N, max(m, lx), max(n, ly))
+        case ((let lx, 1), (1, let ly)): (.T, .N, max(nrhs, lx), max(n, ly))
+        case ((let lx, 0), (1, let ly)) where nrhs == 1: (.T, .N, max(1, lx), max(n, ly))
+        case ((1, let lx), (let ly, 1)): (.N, .T, max(m, lx), max(nrhs, ly))
+        case ((let lx, 1), (let ly, 1)): (.T, .T, max(nrhs, lx), max(nrhs, ly))
         default: fatalError("unsupported stride layout in SparseSolver.Direct")
         }
 
@@ -119,7 +173,7 @@ extension SparseSolver.Direct: Dense.InstantTensor where Source: Dense.InstantTe
                     let y = buf.baseAddress.unsafelyUnwrapped
                     for off in offset {
                         Element.Solve(factorization: factorization.rawValue,
-                                      m: n, n: k, nrhs: nrhs,
+                                      m: m, n: n, nrhs: nrhs,
                                       Y: x.advanced(by: off.x), ldY: ldxVal, opY: opY,
                                       X: y.advanced(by: off.y), ldX: ldyVal, opX: opX)
                     }

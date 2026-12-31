@@ -5,6 +5,32 @@
 //  Created by Kota on 9/27/25.
 //
 import Accelerate.vecLib
+import AltVec
+
+@usableFromInline
+func _copyArithmeticSlices<E: ArithmeticElement>(
+    _: E.Type,
+    srcBase: UnsafeRawPointer,
+    dstBase: UnsafeMutableRawPointer,
+    dstStartOffset: Int,
+    srcStartOffset: Int,
+    length: Int,
+    stride: SIMD2<Int>,
+    offsets: Array<SIMD2<Int>>
+) {
+    guard length > 0 else { return }
+    let src = srcBase.assumingMemoryBound(to: E.self).advanced(by: srcStartOffset)
+    let dst = dstBase.assumingMemoryBound(to: E.self).advanced(by: dstStartOffset)
+    if stride.x == 0 {
+        for off in offsets {
+            E.Fill(x: src[off.x], y: dst.advanced(by: off.y), inc: stride.y, length: length)
+        }
+    } else {
+        for off in offsets {
+            E.Copy(x: src.advanced(by: off.x), inc: stride.x, y: dst.advanced(by: off.y), inc: stride.y, length: length)
+        }
+    }
+}
 extension Buffer {
     @dynamicMemberLookup
     @frozen public struct Tensor {
@@ -206,8 +232,20 @@ extension Buffer.Tensor: MutableTensor where Storage: MutableCollection {
                 let (length, stride, offset) = order.flatten(shape: shape,
                                                              xs: order.broadcast(target: shape, source: newValue.shape, stride: newValue.pitch),
                                                              ys: pitch)
-                for (offset, cursor) in product(offset, 0..<length) {
-                    store[lower.advanced(by: offset.y + stride.y * cursor)] = newValue.store[upper.advanced(by: offset.x + stride.x * cursor)]
+                let dstOffset = store.distance(from: store.startIndex, to: lower)
+                let copiedFast: Bool = store.withContiguousMutableStorageIfAvailable { dstBuf in
+                    guard let dstRaw = UnsafeMutableRawPointer(dstBuf.baseAddress),
+                          let arith = Element.self as? any ArithmeticElement.Type else { return false }
+                    return newValue.store.withContiguousStorageIfAvailable { srcBuf in
+                        guard let srcRaw = UnsafeRawPointer(srcBuf.baseAddress) else { return false }
+                        _copyArithmeticSlices(arith, srcBase: srcRaw, dstBase: dstRaw, dstStartOffset: dstOffset, srcStartOffset: 0, length: length, stride: stride, offsets: offset)
+                        return true
+                    } ?? false
+                } ?? false
+                if !copiedFast {
+                    for (offset, cursor) in product(offset, 0..<length) {
+                        store[lower.advanced(by: offset.y + stride.y * cursor)] = newValue.store[upper.advanced(by: offset.x + stride.x * cursor)]
+                    }
                 }
             case.columnMajor:
                 let slice = zip(bounds, shape.suffix(bounds.count)).map { $0.relative(to: 0..<$1) }
@@ -222,8 +260,20 @@ extension Buffer.Tensor: MutableTensor where Storage: MutableCollection {
                 let (length, stride, offset) = order.flatten(shape: shape,
                                                              xs: order.broadcast(target: shape, source: newValue.shape, stride: newValue.pitch),
                                                              ys: pitch)
-                for (offset, cursor) in product(offset, 0..<length) {
-                    store[lower.advanced(by: offset.y + stride.y * cursor)] = newValue.store[upper.advanced(by: offset.x + stride.x * cursor)]
+                let dstOffset = store.distance(from: store.startIndex, to: lower)
+                let copiedFast: Bool = store.withContiguousMutableStorageIfAvailable { dstBuf in
+                    guard let dstRaw = UnsafeMutableRawPointer(dstBuf.baseAddress),
+                          let arith = Element.self as? any ArithmeticElement.Type else { return false }
+                    return newValue.store.withContiguousStorageIfAvailable { srcBuf in
+                        guard let srcRaw = UnsafeRawPointer(srcBuf.baseAddress) else { return false }
+                        _copyArithmeticSlices(arith, srcBase: srcRaw, dstBase: dstRaw, dstStartOffset: dstOffset, srcStartOffset: 0, length: length, stride: stride, offsets: offset)
+                        return true
+                    } ?? false
+                } ?? false
+                if !copiedFast {
+                    for (offset, cursor) in product(offset, 0..<length) {
+                        store[lower.advanced(by: offset.y + stride.y * cursor)] = newValue.store[upper.advanced(by: offset.x + stride.x * cursor)]
+                    }
                 }
             }
         }

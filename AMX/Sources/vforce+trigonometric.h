@@ -88,13 +88,13 @@ __attribute__((always_inline, overloadable)) static inline
 void vvcosisin(float32_t const*__nonnull const x,
                complex64_t*__nonnull const y,
                intptr_t const length) {
-    vvcosisinf(&y->scalar, x, __MKL_REF32__(length));
+    vvcosisinf((__float_complex_t *)y, x, __MKL_REF32__(length));
 }
 __attribute__((always_inline, overloadable)) static inline
 void vvcosisin(float64_t const*__nonnull const x,
                complex128_t*__nonnull const y,
                intptr_t const length) {
-    vvcosisin(&y->scalar, x, __MKL_REF32__(length));
+    vvcosisin((__double_complex_t *)y, x, __MKL_REF32__(length));
 }
 // MARK: sincos
 __attribute__((always_inline, overloadable)) static inline

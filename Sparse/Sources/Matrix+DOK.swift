@@ -18,7 +18,7 @@ extension Matrix where Element: Numeric {
         public let rows: Int
         public let cols: Int
         @usableFromInline
-        private(set) var store: Dictionary<SIMD2<Int>, Element>
+        var store: Dictionary<SIMD2<Int>, Element>
     }
 }
 extension Matrix.DOK {
@@ -150,7 +150,7 @@ extension Matrix.DOK: MutableSparseMatrix {
                 switch ($0.x, $0.y, $1) {
                 case (_, _, .zero):
                     .none
-                case (row, col, let v),(row.lowerBound, col.lowerBound, let v):
+                case (row, col, let v):
                     .some((($0 &- .init(row.lowerBound, col.lowerBound), v)))
                 default:
                     .none

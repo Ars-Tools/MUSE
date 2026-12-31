@@ -64,21 +64,16 @@ extension SparseSolver.Iterative: Dense.Tensor {
         fatalError("slice subscript is not supported on lazy Iterative solver node")
     }
 
-    @inlinable
-    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () async -> Array<Element>) {
-        fatalError("async evaluation is not implemented on Iterative solver node")
-    }
-}
-
-extension SparseSolver.Iterative: Dense.InstantTensor where Source: Dense.InstantTensor {
     @usableFromInline
-    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () -> Array<Element>) {
+    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () async -> Array<Element>) {
+        let bk = source.shape
+        precondition((bk.first ?? 1) == system.rows,
+                     "SparseSolver.Iterative dimension mismatch: system.rows (\(system.rows)) != source.shape.first (\(bk.first ?? 0))")
         let m = max(1, system.rows)
         let n = max(1, system.cols)
-        let bk = source.shape
         let (bs, bm) = try source.evaluation(for: .columnMajor)
-        let ((nrhs, k), ldb, ldc, stride, offset) = MemoryStrategy.columnMajor.contraction(m: n, y: (bk, bs))
-        let zk = [n] + source.shape.dropFirst()
+        let ((nrhs, _), ldb, ldc, stride, offset) = MemoryStrategy.columnMajor.contraction(m: n, y: (bk, bs))
+        let zk = [n] + bk.dropFirst()
         let zm = capacity(alloc: zk, stride: stride)
         assert(ldc.0 == 1)
 
@@ -101,10 +96,77 @@ extension SparseSolver.Iterative: Dense.InstantTensor where Source: Dense.Instan
         )
 
         let (opY, opX, ldxVal, ldyVal): (Op, Op, Int, Int) = switch (ldb, ldc) {
-        case ((1, let lx), (1, let ly)): (.N, .N, lx, ly)
-        case ((let lx, 1), (1, let ly)): (.T, .N, lx, ly)
-        case ((1, let lx), (let ly, 1)): (.N, .T, lx, ly)
-        case ((let lx, 1), (let ly, 1)): (.T, .T, lx, ly)
+        case ((1, let lx), (1, let ly)): (.N, .N, max(m, lx), max(n, ly))
+        case ((let lx, 1), (1, let ly)): (.T, .N, max(nrhs, lx), max(n, ly))
+        case ((let lx, 0), (1, let ly)) where nrhs == 1: (.T, .N, max(1, lx), max(n, ly))
+        case ((1, let lx), (let ly, 1)): (.N, .T, max(m, lx), max(nrhs, ly))
+        case ((let lx, 1), (let ly, 1)): (.T, .T, max(nrhs, lx), max(nrhs, ly))
+        default: fatalError("unsupported stride layout in SparseSolver.Iterative")
+        }
+
+        let sym = symmetry
+        return (stride, { [method] in
+            await bm().withUnsafePointerWithFallback { x in
+                Array<Element>(unsafeUninitializedCapacity: zm) { buf, initialized in
+                    let y = buf.baseAddress.unsafelyUnwrapped
+                    y.initialize(repeating: .zero, count: zm)
+                    for off in offset {
+                        Element.Solve(method: method,
+                                      preconditioner: pre.conditioner,
+                                      m: m, n: n, nrhs: nrhs,
+                                      colStart: csc.colStart,
+                                      rowIndex: csc.rowIndex,
+                                      valArray: csc.valArray,
+                                      symmetry: sym,
+                                      opA: .N,
+                                      Y: x.advanced(by: off.x), ldY: ldxVal, opY: opY,
+                                      X: y.advanced(by: off.y), ldX: ldyVal, opX: opX)
+                    }
+                    initialized = buf.count
+                }
+            }
+        })
+    }
+}
+
+extension SparseSolver.Iterative: Dense.InstantTensor where Source: Dense.InstantTensor {
+    @usableFromInline
+    func evaluation(for strategy: MemoryStrategy) throws -> (Array<Int>, @Sendable () -> Array<Element>) {
+        let bk = source.shape
+        precondition((bk.first ?? 1) == system.rows,
+                     "SparseSolver.Iterative dimension mismatch: system.rows (\(system.rows)) != source.shape.first (\(bk.first ?? 0))")
+        let m = max(1, system.rows)
+        let n = max(1, system.cols)
+        let (bs, bm) = try source.evaluation(for: .columnMajor)
+        let ((nrhs, _), ldb, ldc, stride, offset) = MemoryStrategy.columnMajor.contraction(m: n, y: (bk, bs))
+        let zk = [n] + bk.dropFirst()
+        let zm = capacity(alloc: zk, stride: stride)
+        assert(ldc.0 == 1)
+
+        let rawCSC = materializeCSC(system, symmetricOrHermitian: symmetry != .ordinary)
+        let csc = switch symmetry {
+        case .ordinary:
+            rawCSC
+        case .symmetric, .hermitian:
+            extractUpperTriangle(rawCSC)
+        }
+        let pre = SparseSolver<Element>.Preconditioner(
+            rawValue: Element.Preconditioner(type: SparsePreconditionerDiagonal,
+                                             m: m, n: n,
+                                             colStart: csc.colStart,
+                                             rowIndex: csc.rowIndex,
+                                             valArray: csc.valArray,
+                                             symmetry: symmetry,
+                                             op: .N),
+            backingCSC: .some(csc)
+        )
+
+        let (opY, opX, ldxVal, ldyVal): (Op, Op, Int, Int) = switch (ldb, ldc) {
+        case ((1, let lx), (1, let ly)): (.N, .N, max(m, lx), max(n, ly))
+        case ((let lx, 1), (1, let ly)): (.T, .N, max(nrhs, lx), max(n, ly))
+        case ((let lx, 0), (1, let ly)) where nrhs == 1: (.T, .N, max(1, lx), max(n, ly))
+        case ((1, let lx), (let ly, 1)): (.N, .T, max(m, lx), max(nrhs, ly))
+        case ((let lx, 1), (let ly, 1)): (.T, .T, max(nrhs, lx), max(nrhs, ly))
         default: fatalError("unsupported stride layout in SparseSolver.Iterative")
         }
 
@@ -117,7 +179,7 @@ extension SparseSolver.Iterative: Dense.InstantTensor where Source: Dense.Instan
                     for off in offset {
                         Element.Solve(method: method,
                                       preconditioner: pre.conditioner,
-                                      m: n, n: k, nrhs: nrhs,
+                                      m: m, n: n, nrhs: nrhs,
                                       colStart: csc.colStart,
                                       rowIndex: csc.rowIndex,
                                       valArray: csc.valArray,

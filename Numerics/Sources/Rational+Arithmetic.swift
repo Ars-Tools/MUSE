@@ -9,6 +9,20 @@ extension RationalNumber {
 	public static func+(lhs: Self, rhs: Self) -> Self {
 		let (ln, ld) = lhs.factor
 		let (rn, rd) = rhs.factor
+		if (ld == .zero && ln == .zero) || (rd == .zero && rn == .zero) {
+			return .init(numerator: .zero, denominator: .zero)
+		}
+		if ld == .zero && rd == .zero {
+			return (ln < .zero) == (rn < .zero)
+				? .init(numerator: ln.signum(), denominator: .zero)
+				: .init(numerator: .zero, denominator: .zero)
+		}
+		if ld == .zero {
+			return .init(numerator: ln.signum(), denominator: .zero)
+		}
+		if rd == .zero {
+			return .init(numerator: rn.signum(), denominator: .zero)
+		}
 		let g = gcd(ld, rd)
 		let n = ln * div(rd, g) + rn * div(ld, g)
 		let d = div(ld, g) * div(rd, g) * g
@@ -19,6 +33,20 @@ extension RationalNumber {
 	public static func-(lhs: Self, rhs: Self) -> Self {
 		let (ln, ld) = lhs.factor
 		let (rn, rd) = rhs.factor
+		if (ld == .zero && ln == .zero) || (rd == .zero && rn == .zero) {
+			return .init(numerator: .zero, denominator: .zero)
+		}
+		if ld == .zero && rd == .zero {
+			return (ln < .zero) != (rn < .zero)
+				? .init(numerator: ln.signum(), denominator: .zero)
+				: .init(numerator: .zero, denominator: .zero)
+		}
+		if ld == .zero {
+			return .init(numerator: ln.signum(), denominator: .zero)
+		}
+		if rd == .zero {
+			return .init(numerator: .zero - rn.signum(), denominator: .zero)
+		}
 		let g = gcd(ld, rd)
 		let n = ln * div(rd, g) - rn * div(ld, g)
 		let d = div(ld, g) * div(rd, g) * g

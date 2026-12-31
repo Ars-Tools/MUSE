@@ -53,6 +53,7 @@ let package = Package(
 			name: "Sparse",
 			dependencies: [
                 "Dense",
+                "AMX",
                 .productItem(name: "MUCE.Auxiliary", package: "MUCE", moduleAliases: .none, condition: .none)
             ],
 			path: "Sparse/Sources",

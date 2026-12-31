@@ -5,6 +5,7 @@
 //  Created by Kota on 9/28/25.
 //
 @preconcurrency import Accelerate
+import BLAS
 import Dense
 import Layout
 import AltVec
@@ -65,7 +66,7 @@ extension Float32: SparseMultiplyElement {
     public static func Inner(nz: Int,
                              xm: UnsafePointer<Self>, xi: UnsafePointer<Int64>,
                              ym: UnsafePointer<Self>, ys: Int) -> Self {
-        sparse_inner_product_dense_float(.init(nz), xm, xi, ym, .init(ys))
+        sparse_gather_dot(nz, xm, xi, ym, ys)
     }
     @inlinable@_transparent
     public static func SPMV(m: Int, n: Int,
@@ -136,7 +137,7 @@ extension Float64: SparseMultiplyElement {
     public static func Inner(nz: Int,
                              xm: UnsafePointer<Self>, xi: UnsafePointer<Int64>,
                              ym: UnsafePointer<Self>, ys: Int) -> Self {
-        sparse_inner_product_dense_double(.init(nz), xm, xi, ym, .init(ys))
+        sparse_gather_dot(nz, xm, xi, ym, ys)
     }
     @inlinable@_transparent
     public static func SPMV(m: Int, n: Int,
@@ -207,9 +208,9 @@ extension Complex64: SparseMultiplyElement {
     public static func Inner(nz: Int,
                              xm: UnsafePointer<Self>, xi: UnsafePointer<Int64>,
                              ym: UnsafePointer<Self>, ys: Int) -> Self {
-        (0..<nz).reduce(.zero) {
-            $0 + xm[$1] * ym[ys * .init(xi[$1])]
-        }
+        .init(rawValue: sparse_gather_dot(nz,
+                                          xm.pointer(to: \.rawValue).unsafelyUnwrapped, xi,
+                                          ym.pointer(to: \.rawValue).unsafelyUnwrapped, ys))
     }
     @inlinable@_transparent
     public static func SPMV(m: Int, n: Int,
@@ -296,9 +297,9 @@ extension Complex128: SparseMultiplyElement {
     public static func Inner(nz: Int,
                              xm: UnsafePointer<Self>, xi: UnsafePointer<Int64>,
                              ym: UnsafePointer<Self>, ys: Int) -> Self {
-        (0..<nz).reduce(.zero) {
-            $0 + xm[$1] * ym[ys * .init(xi[$1])]
-        }
+        .init(rawValue: sparse_gather_dot(nz,
+                                          xm.pointer(to: \.rawValue).unsafelyUnwrapped, xi,
+                                          ym.pointer(to: \.rawValue).unsafelyUnwrapped, ys))
     }
     @inlinable@_transparent
     public static func SPMV(m: Int, n: Int,

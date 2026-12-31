@@ -2,6 +2,7 @@
 //  Sparse+CSC.swift
 //  MUSE
 //
+@preconcurrency import Accelerate
 import Dense
 import Sparse
 import typealias Layout.MemoryStrategy
@@ -518,4 +519,112 @@ package func characteristicScaleRatio<Element: SparseSolverCompatibleElement>(
         if mMax <= .zero { mMax = 1 }
     }
     return kMax > .zero ? (kMax / mMax) : 1
+}
+
+package func factorizeShiftInvertOperator<Element: SparseSolverCompatibleElement>(
+    n: Int,
+    triuK: CSCStorage<Element>,
+    triuM: Optional<CSCStorage<Element>>,
+    sigma: Element.Magnitude
+) throws -> (SparseSolver<Element>.Factorization, Element.Magnitude, Bool, Bool) {
+    typealias Real = Element.Magnitude
+    let symKind = Element.defaultSymmetricKind
+    var kMax: Real = .zero
+    for v in triuK.valArray {
+        let m = v.magnitude
+        if m > kMax { kMax = m }
+    }
+    if kMax <= .zero { kMax = 1 }
+
+    var probeRng: UInt64 = 0xD1B54A32D192ED03
+    let ones = Array<Element>(repeating: Element.fromReal(1), count: n)
+    let probeRHS = Array<Element>(unsafeUninitializedCapacity: n) { buf, count in
+        if let ptr = buf.baseAddress {
+            Element.fillRandomUnit(state: &probeRng, dst: ptr, count: n)
+            Element.scaleReal(n: n, alpha: Real(0.25), x: ptr)
+            Element.AXPY(n: n, alpha: Element.fromReal(1), x: ones, y: ptr)
+        }
+        count = n
+    }
+    let rhsNorm = Element.Norm(n: n, x: probeRHS, inc: 1)
+    let maxAcceptableAmp = 1 / Real.ulpOfOne.squareRoot()
+
+    func isWellConditionedFactor(_ raw: Element.SparseOpaqueFactorization, shiftedCSC: CSCStorage<Element>) -> Bool {
+        var sol = Array<Element>(repeating: .zero, count: n)
+        var ax = Array<Element>(repeating: .zero, count: n)
+        withExtendedLifetime(shiftedCSC) {
+            Element.SolveVector(factorization: raw, n: n, b: probeRHS, x: &sol)
+            Element.MultiplySymmetricVector(n: n,
+                                            colStart: shiftedCSC.colStart,
+                                            rowIndex: shiftedCSC.rowIndex,
+                                            valArray: shiftedCSC.valArray,
+                                            triangle: .upper,
+                                            x: sol,
+                                            y: &ax)
+        }
+        let solNorm = Element.Norm(n: n, x: sol, inc: 1)
+        if !solNorm.isFinite || solNorm * kMax > maxAcceptableAmp * max(rhsNorm, 1) {
+            return false
+        }
+        Element.AXPY(n: n, alpha: Element.fromReal(-1), x: probeRHS, y: &ax)
+        let resNorm = Element.Norm(n: n, x: ax, inc: 1)
+        return resNorm.isFinite && resNorm <= Real.ulpOfOne.squareRoot() * Real(10) * max(rhsNorm, 1)
+    }
+
+    // Pass 1: Exact SPD/HPD Cholesky at user-requested sigma (fast path — skips scanning triuM when K is SPD!)
+    let exactShifted = shiftedUpperTriangle(triuK: triuK, triuM: triuM, sigma: sigma)
+    let rawChol0 = Element.Factorization(type: SparseFactorizationCholesky,
+                                         m: n, n: n,
+                                         colStart: exactShifted.colStart,
+                                         rowIndex: exactShifted.rowIndex,
+                                         valArray: exactShifted.valArray,
+                                         symmetry: symKind,
+                                         opA: .N)
+    if Element.FactorizationStatus(factorization: rawChol0) == SparseStatusOK &&
+       isWellConditionedFactor(rawChol0, shiftedCSC: exactShifted) {
+        return (SparseSolver<Element>.Factorization(rawValue: rawChol0, backingCSC: .some(exactShifted)), sigma, true, false)
+    }
+    var lastStatus = Element.FactorizationStatus(factorization: rawChol0)
+    Element.Cleanup(factorization: rawChol0)
+
+    // Pass 2: Adaptive positive shift (sigmaEff = sigma - eps) for semi-definite K >= 0 (e.g., rigid-body zero modes)
+    let scale = characteristicScaleRatio(triuK: triuK, triuM: triuM)
+    let baseEps = Element.shiftRegularizationBase * scale
+    let multipliers: Array<Real> = [1, 10, 100]
+    for mult in multipliers {
+        let sigmaTry = sigma - baseEps * mult
+        let shifted = shiftedUpperTriangle(triuK: triuK, triuM: triuM, sigma: sigmaTry)
+        let rawChol = Element.Factorization(type: SparseFactorizationCholesky,
+                                            m: n, n: n,
+                                            colStart: shifted.colStart,
+                                            rowIndex: shifted.rowIndex,
+                                            valArray: shifted.valArray,
+                                            symmetry: symKind,
+                                            opA: .N)
+        lastStatus = Element.FactorizationStatus(factorization: rawChol)
+        if lastStatus == SparseStatusOK && isWellConditionedFactor(rawChol, shiftedCSC: shifted) {
+            return (SparseSolver<Element>.Factorization(rawValue: rawChol, backingCSC: .some(shifted)), sigmaTry, true, true)
+        }
+        Element.Cleanup(factorization: rawChol)
+    }
+
+    // Pass 3: Indefinite LDLT for interior shifts (sigma > lambda_min) or indefinite symmetric/Hermitian K
+    let ldltShifts: Array<Real> = [sigma, sigma - baseEps, sigma - baseEps * 10]
+    for sigmaTry in ldltShifts {
+        let shifted = shiftedUpperTriangle(triuK: triuK, triuM: triuM, sigma: sigmaTry)
+        let rawLDLT = Element.Factorization(type: SparseFactorizationLDLT,
+                                            m: n, n: n,
+                                            colStart: shifted.colStart,
+                                            rowIndex: shifted.rowIndex,
+                                            valArray: shifted.valArray,
+                                            symmetry: symKind,
+                                            opA: .N)
+        lastStatus = Element.FactorizationStatus(factorization: rawLDLT)
+        if lastStatus == SparseStatusOK && isWellConditionedFactor(rawLDLT, shiftedCSC: shifted) {
+            return (SparseSolver<Element>.Factorization(rawValue: rawLDLT, backingCSC: .some(shifted)), sigmaTry, false, true)
+        }
+        Element.Cleanup(factorization: rawLDLT)
+    }
+
+    throw LinAlgError.factorizationFailed(operation: "eigs(SparseFactor)", status: Int(lastStatus.rawValue))
 }

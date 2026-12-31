@@ -57,6 +57,12 @@ extension Complex64: SparseSolverCompatibleElement {
     @inlinable@_transparent public static func randomUnit(state: inout UInt64) -> Complex64 {
         .init(real: Float32(splitMix64Next(&state)), imag: Float32(splitMix64Next(&state)))
     }
+    @inlinable@_transparent public static func fillRandomUnit(state: inout UInt64, dst: UnsafeMutablePointer<Complex64>, count: Int) {
+        guard count > 0 else { return }
+        let fp = UnsafeMutableRawPointer(dst).assumingMemoryBound(to: Float32.self)
+        Float32.FillUniform01(state: &state, result: fp, inc: 1, length: 2 * count)
+        Float32.FMA(x: fp, inc: 1, scalarY: 2, scalarZ: -1, w: fp, inc: 1, length: 2 * count)
+    }
 
     @inlinable@_transparent
     public static func hermitianInner(n: Int, x: UnsafePointer<Complex64>, y: UnsafePointer<Complex64>) -> Complex64 {
@@ -187,11 +193,7 @@ extension Complex64: SparseSolverCompatibleElement {
                                      symmetry: SparseSymmetry,
                                      opA: Op) -> SparseOpaqueFactorization {
         let attr = makeComplexSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructureComplex(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructureComplex(rowCount: .init(m), columnCount: .init(n),
                                                      columnStarts: .init(mutating: colStart),
                                                      rowIndices: .init(mutating: rowIndex),
                                                      attributes: attr, blockSize: 1)
@@ -282,11 +284,7 @@ extension Complex64: SparseSolverCompatibleElement {
                                       symmetry: SparseSymmetry,
                                       op: Op) -> SparseOpaquePreconditioner {
         let attr = makeComplexSparseAttributes(symmetry: symmetry, op: op)
-        let (rc, cc) = switch (symmetry, op) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructureComplex(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructureComplex(rowCount: .init(m), columnCount: .init(n),
                                                      columnStarts: .init(mutating: colStart),
                                                      rowIndices: .init(mutating: rowIndex),
                                                      attributes: attr, blockSize: 1)
@@ -306,34 +304,34 @@ extension Complex64: SparseSolverCompatibleElement {
                              Y: UnsafePointer<Complex64>, ldY: Int, opY: Op,
                              X: UnsafeMutablePointer<Complex64>, ldX: Int, opX: Op) -> SparseIterativeStatus_t {
         let attr = makeComplexSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructureComplex(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructureComplex(rowCount: .init(m), columnCount: .init(n),
                                                      columnStarts: .init(mutating: colStart),
                                                      rowIndices: .init(mutating: rowIndex),
                                                      attributes: attr, blockSize: 1)
+        let (rhsRows, solRows) = switch (symmetry, opA) {
+        case (.ordinary, .T), (.ordinary, .C): (n, m)
+        default: (m, n)
+        }
         let y = switch opY {
         case .T:
-            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(m), columnStride: .init(ldY),
+            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(rhsRows), columnStride: .init(ldY),
                                       attributes: .init().t, data: .init(Y))
         case .C:
-            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(m), columnStride: .init(ldY),
+            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(rhsRows), columnStride: .init(ldY),
                                       attributes: .init().c, data: .init(Y))
         case .N:
-            DenseMatrix_Complex_Float(rowCount: .init(m), columnCount: .init(k), columnStride: .init(ldY),
+            DenseMatrix_Complex_Float(rowCount: .init(rhsRows), columnCount: .init(k), columnStride: .init(ldY),
                                       attributes: .init(), data: .init(Y))
         }
         let x = switch opX {
         case .T:
-            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(n), columnStride: .init(ldX),
+            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(solRows), columnStride: .init(ldX),
                                       attributes: .init().t, data: .init(X))
         case .C:
-            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(n), columnStride: .init(ldX),
+            DenseMatrix_Complex_Float(rowCount: .init(k), columnCount: .init(solRows), columnStride: .init(ldX),
                                       attributes: .init().c, data: .init(X))
         case .N:
-            DenseMatrix_Complex_Float(rowCount: .init(n), columnCount: .init(k), columnStride: .init(ldX),
+            DenseMatrix_Complex_Float(rowCount: .init(solRows), columnCount: .init(k), columnStride: .init(ldX),
                                       attributes: .init(), data: .init(X))
         }
         return SparseSolve(method, SparseMatrix_Complex_Float(structure: structure, data: .init(valArray)), y, x, preconditioner)
@@ -380,6 +378,12 @@ extension Complex128: SparseSolverCompatibleElement {
     @inlinable@_transparent public static func fromReal(_ r: Float64) -> Complex128 { .init(real: r, imag: 0) }
     @inlinable@_transparent public static func randomUnit(state: inout UInt64) -> Complex128 {
         .init(real: splitMix64Next(&state), imag: splitMix64Next(&state))
+    }
+    @inlinable@_transparent public static func fillRandomUnit(state: inout UInt64, dst: UnsafeMutablePointer<Complex128>, count: Int) {
+        guard count > 0 else { return }
+        let dp = UnsafeMutableRawPointer(dst).assumingMemoryBound(to: Float64.self)
+        Float64.FillUniform01(state: &state, result: dp, inc: 1, length: 2 * count)
+        Float64.FMA(x: dp, inc: 1, scalarY: 2, scalarZ: -1, w: dp, inc: 1, length: 2 * count)
     }
 
     @inlinable@_transparent
@@ -511,11 +515,7 @@ extension Complex128: SparseSolverCompatibleElement {
                                      symmetry: SparseSymmetry,
                                      opA: Op) -> SparseOpaqueFactorization {
         let attr = makeComplexSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructureComplex(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructureComplex(rowCount: .init(m), columnCount: .init(n),
                                                      columnStarts: .init(mutating: colStart),
                                                      rowIndices: .init(mutating: rowIndex),
                                                      attributes: attr, blockSize: 1)
@@ -606,11 +606,7 @@ extension Complex128: SparseSolverCompatibleElement {
                                       symmetry: SparseSymmetry,
                                       op: Op) -> SparseOpaquePreconditioner {
         let attr = makeComplexSparseAttributes(symmetry: symmetry, op: op)
-        let (rc, cc) = switch (symmetry, op) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructureComplex(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructureComplex(rowCount: .init(m), columnCount: .init(n),
                                                      columnStarts: .init(mutating: colStart),
                                                      rowIndices: .init(mutating: rowIndex),
                                                      attributes: attr, blockSize: 1)
@@ -630,34 +626,34 @@ extension Complex128: SparseSolverCompatibleElement {
                              Y: UnsafePointer<Complex128>, ldY: Int, opY: Op,
                              X: UnsafeMutablePointer<Complex128>, ldX: Int, opX: Op) -> SparseIterativeStatus_t {
         let attr = makeComplexSparseAttributes(symmetry: symmetry, op: opA)
-        let (rc, cc) = switch (symmetry, opA) {
-        case (.ordinary, .T), (.ordinary, .C): (Int32(n), Int32(m))
-        default: (Int32(m), Int32(n))
-        }
-        let structure = SparseMatrixStructureComplex(rowCount: rc, columnCount: cc,
+        let structure = SparseMatrixStructureComplex(rowCount: .init(m), columnCount: .init(n),
                                                      columnStarts: .init(mutating: colStart),
                                                      rowIndices: .init(mutating: rowIndex),
                                                      attributes: attr, blockSize: 1)
+        let (rhsRows, solRows) = switch (symmetry, opA) {
+        case (.ordinary, .T), (.ordinary, .C): (n, m)
+        default: (m, n)
+        }
         let y = switch opY {
         case .T:
-            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(m), columnStride: .init(ldY),
+            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(rhsRows), columnStride: .init(ldY),
                                        attributes: .init().t, data: .init(Y))
         case .C:
-            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(m), columnStride: .init(ldY),
+            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(rhsRows), columnStride: .init(ldY),
                                        attributes: .init().c, data: .init(Y))
         case .N:
-            DenseMatrix_Complex_Double(rowCount: .init(m), columnCount: .init(k), columnStride: .init(ldY),
+            DenseMatrix_Complex_Double(rowCount: .init(rhsRows), columnCount: .init(k), columnStride: .init(ldY),
                                        attributes: .init(), data: .init(Y))
         }
         let x = switch opX {
         case .T:
-            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(n), columnStride: .init(ldX),
+            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(solRows), columnStride: .init(ldX),
                                        attributes: .init().t, data: .init(X))
         case .C:
-            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(n), columnStride: .init(ldX),
+            DenseMatrix_Complex_Double(rowCount: .init(k), columnCount: .init(solRows), columnStride: .init(ldX),
                                        attributes: .init().c, data: .init(X))
         case .N:
-            DenseMatrix_Complex_Double(rowCount: .init(n), columnCount: .init(k), columnStride: .init(ldX),
+            DenseMatrix_Complex_Double(rowCount: .init(solRows), columnCount: .init(k), columnStride: .init(ldX),
                                        attributes: .init(), data: .init(X))
         }
         return SparseSolve(method, SparseMatrix_Complex_Double(structure: structure, data: .init(valArray)), y, x, preconditioner)

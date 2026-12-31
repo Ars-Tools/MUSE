@@ -74,9 +74,9 @@ extension Logical.MSK.Vector: SparseVector {
 }
 extension Logical.MSK.Matrix: SparseMatrix {
     @inlinable
-    var cols: Int { broadcast(x: maskee.rows, y: maskee.rows) }
+    var rows: Int { broadcast(x: maskee.rows, y: masker.rows) }
     @inlinable
-    var rows: Int { broadcast(x: maskee.cols, y: masker.cols) }
+    var cols: Int { broadcast(x: maskee.cols, y: masker.cols) }
     @usableFromInline
     var transpose: T {
         .init(maskee: maskee.transpose, masker: masker.transpose)
@@ -108,9 +108,9 @@ extension Logical.MSK.Matrix: SparseMatrix {
     @inlinable
     subscript(row: Int, col: Int) -> Element {
         masker[narrowcast(point: row, shape: masker.rows),
-               narrowcast(point: col, shape: masker.cols)] ? .zero :
-        maskee[narrowcast(point: row, shape: masker.rows),
-               narrowcast(point: col, shape: masker.cols)]
+               narrowcast(point: col, shape: masker.cols)] ?
+        maskee[narrowcast(point: row, shape: maskee.rows),
+               narrowcast(point: col, shape: maskee.cols)] : .zero
     }
     @usableFromInline
     subscript(row: Int, col: some RangeExpression<Int>) -> V {
@@ -135,21 +135,22 @@ extension Logical.MSK.Matrix: SparseMatrix {
     }
     @usableFromInline
     func lil(for layout: MemoryStrategy) -> (MemoryStrategy, Array<Optional<LazyMapSequence<LazyFilterSequence<LazyMapSequence<Dictionary<Int, Element>, Optional<(Int, Element)>>>, (Int, Element)>>>) {
-        let (row, col) = `repeat`(position: masker.entry, count: (rows / masker.rows, cols / masker.cols)).reduce(into: (Set<Int>(), Set<Int>())) {
+        let active = Set(`repeat`(position: masker.entry, count: (rows / masker.rows, cols / masker.cols)))
+        let (row, col) = active.reduce(into: (Set<Int>(), Set<Int>())) {
             $0.0.insert($1.x)
             $0.1.insert($1.y)
         }
         return switch maskee.lil(for: layout) {
         case (.rowMajor, let lil):
-            (.rowMajor, `repeat`(lil: lil, count: (rows / maskee.rows, cols / maskee.cols)).enumerated().map {
-                row.contains($0) ? .some($1.lazy.compactMap {
-                    col.contains($0) && $1 != .zero ? .some(($0, $1)) : .none
+            (.rowMajor, `repeat`(lil: lil, count: (rows / maskee.rows, cols / maskee.cols)).enumerated().map { rIdx, rEntries in
+                row.contains(rIdx) ? .some(rEntries.lazy.compactMap {
+                    active.contains(SIMD2(rIdx, $0)) && $1 != .zero ? .some(($0, $1)) : .none
                 }) : .none
             })
         case (.columnMajor, let lil):
-            (.columnMajor, `repeat`(lil: lil, count: (cols / maskee.cols, rows / maskee.rows)).enumerated().map {
-                col.contains($0) ? .some($1.lazy.compactMap {
-                    row.contains($0) && $1 != .zero ? .some(($0, $1)) : .none
+            (.columnMajor, `repeat`(lil: lil, count: (cols / maskee.cols, rows / maskee.rows)).enumerated().map { cIdx, cEntries in
+                col.contains(cIdx) ? .some(cEntries.lazy.compactMap {
+                    active.contains(SIMD2($0, cIdx)) && $1 != .zero ? .some(($0, $1)) : .none
                 }) : .none
             })
         }

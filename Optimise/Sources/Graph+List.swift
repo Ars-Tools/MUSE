@@ -89,7 +89,7 @@ extension Graph.List {
             return try.init(arrayLiteral: body(item))
         case.node(let item, let head):
             var ary = try Array(arrayLiteral: body(item))
-            try ary.append(contentsOf: head.forward(map: body))
+            try ary.append(contentsOf: head.reverse(map: body))
             return ary
         }
     }

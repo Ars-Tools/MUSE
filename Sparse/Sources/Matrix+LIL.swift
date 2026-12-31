@@ -291,7 +291,7 @@ extension Matrix.LIL {
     }
     @usableFromInline
     package init(identity count: Int, for layout: MemoryStrategy) {
-        self.init(diagonal: Vector<Element>.COV(count: count, coo: repeatElement(1 as Element, count: count).enumerated().lazy.map(\.self)), for: layout)
+        self.init(diagonal: Vector<Element>.COV(count: count, coo: (0..<count).map { ($0, 1 as Element) }), for: layout)
     }
     @inlinable
     package init(identity count: Int) {
