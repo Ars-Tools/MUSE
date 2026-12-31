@@ -11,6 +11,8 @@ module MKL {
     header "mkl+fma.h"
     header "mkl+gen.h"
     header "mkl+dsp.h"
+    header "mkl+interp.h"
+    header "simd+logic.h"
     export *
 }
 module BLAS {
@@ -36,5 +38,6 @@ module vFORCE {
     header "vforce+trigonometric.h"
     header "vforce+power.h"
     header "vforce+misc.h"
+    header "vforce+special.h"
     export *
 }
