@@ -114,3 +114,51 @@ float64_t vDSP_minval(float64_t const*__nonnull const x, intptr_t const incx, in
     vDSP_minvD(x, incx, &result, (vDSP_Length)length);
     return result;
 }
+// MARK: polynomial evaluation (descending coefficients p[0]*x^degreeP + ... + p[degreeP])
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_poly(float32_t const*__nonnull const p, intptr_t const incp,
+               float32_t const*__nonnull const x, intptr_t const incx,
+               float32_t      *__nonnull const y, intptr_t const incy,
+               intptr_t const length, intptr_t const degreeP) {
+    vDSP_vpoly(p, incp, x, incx, y, incy, (vDSP_Length)length, (vDSP_Length)degreeP);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_poly(float64_t const*__nonnull const p, intptr_t const incp,
+               float64_t const*__nonnull const x, intptr_t const incx,
+               float64_t      *__nonnull const y, intptr_t const incy,
+               intptr_t const length, intptr_t const degreeP) {
+    vDSP_vpolyD(p, incp, x, incx, y, incy, (vDSP_Length)length, (vDSP_Length)degreeP);
+}
+// MARK: table lookup (linear & quadratic interpolation)
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_lint(float32_t const*__nonnull const table,
+               float32_t const*__nonnull const indexVector, intptr_t const incIndex,
+               float32_t      *__nonnull const result, intptr_t const incResult,
+               intptr_t const lengthResult, intptr_t const lengthTable) {
+    vDSP_vlint(table, indexVector, incIndex, result, incResult,
+               (vDSP_Length)lengthResult, (vDSP_Length)lengthTable);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_lint(float64_t const*__nonnull const table,
+               float64_t const*__nonnull const indexVector, intptr_t const incIndex,
+               float64_t      *__nonnull const result, intptr_t const incResult,
+               intptr_t const lengthResult, intptr_t const lengthTable) {
+    vDSP_vlintD(table, indexVector, incIndex, result, incResult,
+                (vDSP_Length)lengthResult, (vDSP_Length)lengthTable);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_qint(float32_t const*__nonnull const table,
+               float32_t const*__nonnull const indexVector, intptr_t const incIndex,
+               float32_t      *__nonnull const result, intptr_t const incResult,
+               intptr_t const lengthResult, intptr_t const lengthTable) {
+    vDSP_vqint(table, indexVector, incIndex, result, incResult,
+               (vDSP_Length)lengthResult, (vDSP_Length)lengthTable);
+}
+__attribute__((always_inline, overloadable)) static inline
+void vDSP_qint(float64_t const*__nonnull const table,
+               float64_t const*__nonnull const indexVector, intptr_t const incIndex,
+               float64_t      *__nonnull const result, intptr_t const incResult,
+               intptr_t const lengthResult, intptr_t const lengthTable) {
+    vDSP_vqintD(table, indexVector, incIndex, result, incResult,
+                (vDSP_Length)lengthResult, (vDSP_Length)lengthTable);
+}

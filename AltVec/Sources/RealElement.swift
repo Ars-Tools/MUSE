@@ -111,6 +111,100 @@ where Magnitude == Self {
     /// Elementwise `copysign(magnitude: A, sign: B)` -> `C`.
     @inlinable @inline(__always)
     static func copysign(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafePointer<Self>, _ IB: Int, _ C: UnsafeMutablePointer<Self>, _ IC: Int, _ N: Int)
+
+    // MARK: Polynomial & Chebyshev Evaluation
+    @inlinable
+    static func EvaluatePolynomial(descendingCoeffs: UnsafePointer<Self>, coeffInc: Int, degree: Int, x: UnsafePointer<Self>, inc: Int, y: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    @inlinable
+    static func EvaluatePolynomialAscending(coeffs: UnsafePointer<Self>, coeffInc: Int, degree: Int, x: UnsafePointer<Self>, inc: Int, y: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    @inlinable
+    static func EvaluateChebyshev(coeffs: UnsafePointer<Self>, count: Int, x: UnsafePointer<Self>, inc: Int, y: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    // MARK: Table Lookup & Monotone Cubic Hermite Spline
+    @inlinable @inline(__always)
+    static func LinearInterpolate(table: UnsafePointer<Self>, tableLength: Int, indices: UnsafePointer<Self>, inc: Int, result: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    @inlinable @inline(__always)
+    static func QuadraticInterpolate(table: UnsafePointer<Self>, tableLength: Int, indices: UnsafePointer<Self>, inc: Int, result: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    @inlinable
+    static func LookupPeriodicLinear(table: UnsafePointer<Self>, tableLength: Int, phase01: UnsafePointer<Self>, inc: Int, result: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    @inlinable
+    static func ComputeMonotoneCubicSlopes(xs: UnsafePointer<Self>, ys: UnsafePointer<Self>, slopes: UnsafeMutablePointer<Self>, count: Int)
+
+    @inlinable
+    static func EvaluateCubicHermite(xs: UnsafePointer<Self>, ys: UnsafePointer<Self>, slopes: UnsafePointer<Self>, knotCount: Int, x: UnsafePointer<Self>, inc: Int, y: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    // MARK: SIMD Vectorized 0/1 Comparisons & Logical Mask Operations
+    @inlinable
+    static func CompareEQ(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareNE(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareLT(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareLE(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareGT(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareGE(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    @inlinable
+    static func CompareEQ(lhs: UnsafePointer<Self>, inc: Int, scalar: Self, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareNE(lhs: UnsafePointer<Self>, inc: Int, scalar: Self, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareLT(lhs: UnsafePointer<Self>, inc: Int, scalar: Self, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareLE(lhs: UnsafePointer<Self>, inc: Int, scalar: Self, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareGT(lhs: UnsafePointer<Self>, inc: Int, scalar: Self, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func CompareGE(lhs: UnsafePointer<Self>, inc: Int, scalar: Self, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    @inlinable
+    static func LogicalAnd(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func LogicalOr(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func LogicalXor(lhs: UnsafePointer<Self>, inc: Int, rhs: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func LogicalNot(x: UnsafePointer<Self>, inc: Int, out: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+
+    // MARK: Real Special Functions
+    @inlinable
+    static func erf(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func erfc(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func tgamma(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func lgamma(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func j0(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func j1(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func jn(_ n: Int, _ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func y0(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func y1(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func yn(_ n: Int, _ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+    @inlinable
+    static func besselI0(_ x: Self) -> Self
+    @inlinable
+    static func besselI0(_ A: UnsafePointer<Self>, _ IA: Int, _ B: UnsafeMutablePointer<Self>, _ IB: Int, _ N: Int)
+
+    // MARK: Deterministic Fast PRNG Block Fill
+    @inlinable
+    static func FillUniform01(state: inout UInt64, result: UnsafeMutablePointer<Self>, inc: Int, length: Int)
+    @inlinable
+    static func FillStandardNormal(state: inout UInt64, result: UnsafeMutablePointer<Self>, inc: Int, length: Int)
 }
 
 // MARK: - Shared Contiguous / Strided vForce Dispatchers
