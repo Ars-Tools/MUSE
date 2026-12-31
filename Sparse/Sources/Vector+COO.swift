@@ -11,7 +11,7 @@ extension Vector where Element: Numeric {
         @usableFromInline package typealias V = Self
         @usableFromInline package let count: Int
         @usableFromInline package let coo: COO
-        @inlinable@usableFromInline
+        @inlinable
         package init(count: Int, coo: COO) {
             self.count = count
             self.coo = coo

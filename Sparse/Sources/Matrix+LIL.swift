@@ -17,7 +17,7 @@ extension Matrix where Element: Numeric {
         @usableFromInline package let major: MemoryStrategy
         @usableFromInline package let count: Int
         @usableFromInline package var store: Array<Dictionary<Int, Element>>
-        @inlinable@usableFromInline
+        @inlinable
         package init(major: MemoryStrategy, count: Int, store: Array<Dictionary<Int, Element>>) {
             self.major = major
             self.count = count

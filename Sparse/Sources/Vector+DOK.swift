@@ -11,8 +11,8 @@ extension Vector where Element: Numeric {
         public typealias V = Self
         public let count: Int
         @usableFromInline
-        package private(set) var store: Dictionary<Int, Element>
-        @inlinable@usableFromInline
+        package var store: Dictionary<Int, Element>
+        @inlinable
         package init(count: Int, store: Dictionary<Int, Element>) {
             self.count = count
             self.store = store
